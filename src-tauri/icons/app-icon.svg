@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Знак из шапки окна: тёмная плитка и две стрелки, верхняя вправо, нижняя влево. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#3E3E43"/>
+  <g fill="#FBFBFC">
+    <rect x="298" y="394" width="429" height="63"/>
+    <polygon points="746,426 640,320 640,532"/>
+    <rect x="298" y="566" width="429" height="63"/>
+    <polygon points="278,598 384,492 384,704"/>
+  </g>
+</svg>

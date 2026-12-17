@@ -1,0 +1,531 @@
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+}
+
+body {
+  font:
+    15px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    system-ui,
+    sans-serif;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+input {
+  user-select: text;
+  font-family: inherit;
+}
+
+.column {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 20px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-sizing: border-box;
+}
+
+/* Шапка: «apps», плитка со стрелками, «proxy». */
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 2px;
+  font-size: 25px;
+  font-weight: 400;
+  letter-spacing: -0.3px;
+}
+
+.wordmark svg {
+  display: block;
+}
+
+.wordmark rect {
+  fill: var(--text);
+}
+
+.wordmark path {
+  fill: var(--bg);
+}
+
+/* Наконечники — чистая заливка, штрих только у линий. */
+.wordmark .line {
+  stroke: var(--bg);
+  stroke-width: 1.9;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.proxy-card {
+  padding: 16px 16px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+}
+
+.form-row {
+  height: 44px;
+  gap: 8px;
+}
+
+.proxy-input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--depth);
+  border: 1px solid var(--border);
+  padding: 0 16px;
+  font-size: 14px;
+  color: var(--text);
+  outline: none;
+}
+
+.proxy-input::placeholder {
+  color: var(--tertiary);
+}
+
+.proxy-input:focus {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 1px rgba(255, 107, 53, 0.3);
+}
+
+.error {
+  margin: 0 4px;
+  font-size: 13px;
+  color: var(--acc-text);
+}
+
+.proxy-view {
+  gap: 12px;
+  min-height: 36px;
+}
+
+.proxy-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.endpoint {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sub {
+  font-size: 13px;
+  color: var(--tertiary);
+  margin-top: 2px;
+}
+
+/* Кнопка-пилюля. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
+  flex: none;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* Кольцо фокуса — только при работе клавиатурой (main.tsx следит за способом ввода). */
+.btn:focus,
+.pill-action:focus,
+.switch:focus {
+  outline: none;
+}
+
+:root[data-input="keyboard"] .btn:focus,
+:root[data-input="keyboard"] .pill-action:focus,
+:root[data-input="keyboard"] .switch:focus {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.btn.h44 {
+  height: 44px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+.btn.h36 {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.btn.h32 {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13.5px;
+}
+
+.btn.ghost.h36 {
+  padding: 0 14px;
+}
+
+.btn.ink {
+  background: var(--ink);
+  color: var(--ink-fg);
+  box-shadow:
+    0 8px 18px -10px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn.ink:hover {
+  background: var(--amber);
+  color: var(--amber-fg);
+}
+
+.btn.orange {
+  background: var(--amber);
+  color: var(--amber-fg);
+  box-shadow:
+    0 8px 18px -10px rgba(200, 70, 20, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.btn.orange:hover {
+  background: var(--ink);
+  color: var(--ink-fg);
+}
+
+.btn.ghost,
+.btn.ghostQuiet {
+  background: transparent;
+}
+
+.btn.ghost {
+  color: var(--secondary);
+}
+
+.btn.ghostQuiet {
+  color: var(--tertiary);
+}
+
+.btn.ghost:hover,
+.btn.ghostQuiet:hover {
+  background: rgba(127, 127, 135, 0.12);
+  color: var(--text);
+}
+
+/* Статусная пилюля с точкой. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  box-sizing: border-box;
+  border-radius: 15px;
+  padding: 0 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.pill.now {
+  background: var(--acc-soft);
+  color: var(--acc-text);
+}
+
+.pill.now::before {
+  background: var(--amber);
+}
+
+.pill.busy {
+  background: var(--soft);
+  color: var(--tertiary);
+}
+
+.pill.busy::before {
+  animation: blink 1s infinite;
+}
+
+button.pill-action {
+  border: 0;
+  font-family: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.pill-action:hover {
+  filter: brightness(0.97);
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill.busy::before {
+    animation: none;
+  }
+}
+
+/* Переключатель 44 × 26, ручка 20, ход 18. */
+.switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: var(--track);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.2s;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--switch-on);
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s;
+}
+
+.switch[aria-checked="true"]::after {
+  transform: translateX(18px);
+}
+
+.switch:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Группы «Программы» и «Терминал». */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.group-title {
+  margin: 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--quiet);
+}
+
+.app-row {
+  height: 60px;
+  box-sizing: border-box;
+  padding: 0 16px;
+  gap: 12px;
+}
+
+.tool-row {
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  gap: 12px;
+}
+
+.setting-row {
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  gap: 12px;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--border);
+}
+
+.tool-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tool-text .name {
+  flex: none;
+}
+
+.tool-problem {
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--tertiary);
+}
+
+.tool-path {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--tertiary);
+  font:
+    11.5px/1.3 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-path:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.tool-path:focus {
+  outline: none;
+}
+
+:root[data-input="keyboard"] .tool-path:focus {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.app-row + .app-row,
+.tool-row + .tool-row {
+  border-top: 1px solid var(--border);
+}
+
+.ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  overflow: hidden;
+  object-fit: cover;
+  flex: none;
+}
+
+.ico.letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--soft);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--secondary);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Тост внизу по центру. */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 40px);
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--ink-fg);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: var(--shadow-raised);
+  pointer-events: none;
+}
+
+/* Диалог подтверждения поверх затемнения. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.dialog {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(360px, calc(100% - 40px));
+  box-sizing: border-box;
+  padding: 20px;
+  border-radius: 22px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: var(--shadow-raised);
+}
+
+.dialog p {
+  margin: 0;
+  font-size: 15px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}

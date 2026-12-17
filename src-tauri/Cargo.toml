@@ -1,0 +1,30 @@
+[package]
+name = "appsproxy"
+version = "0.0.1"
+edition = "2024"
+description = "Локальный релей: избранные программы и терминальные инструменты идут через сохранённый прокси"
+
+[[bin]]
+name = "appsproxy"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+dirs = "6"
+plist = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[profile.release]
+opt-level = 2
+codegen-units = 4
+strip = true
+lto = "thin"
+
+[profile.dev]
+opt-level = 1

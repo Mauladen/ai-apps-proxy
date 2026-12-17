@@ -1,0 +1,37 @@
+// Все строки окна, побуквенно из egui-версии (ui.rs, ui_lists.rs, ui_overlays.rs).
+
+export const T = {
+  save: "Сохранить",
+  proxyPlaceholder: "Вставьте прокси",
+  edit: "Изменить",
+  use: "Использовать",
+  apps: "Программы",
+  terminal: "Терминал",
+  application: "Приложение",
+  autostart: "Запускать при входе",
+  diagnostics: "Диагностика",
+  copyDiagnostics: "Скопировать диагностику",
+  diagnosticsCopied: "Диагностика скопирована",
+  staleService: "Служба релея указывает на старый путь",
+  refreshService: "Обновить службу",
+  wrapperPathCopied: "Путь обёртки скопирован",
+  copyPath: "Скопировать путь",
+  open: "Открыть",
+  cancel: "Отмена",
+  proxyFor: (name: string) => `Прокси для ${name}`,
+  checking: "Проверяю",
+  wrongPassword: "Неверный пароль",
+  works: "Работает",
+  noAnswer: "Не отвечает",
+  wrongCountry: "Не та страна",
+  fromPrevious: "С прошлой установки",
+  restartTerminal: "Перезапустите терминал и редактор",
+  recheck: "Проверить снова",
+  proxyChanged: "Прокси сменился — перевключите",
+  vpnConfirm:
+    "В системе уже включён прокси (обычно его ставит VPN). Всё равно включить?",
+  enable: "Включить",
+  restart: "Перезапустить",
+  restartApp: (name: string, on: boolean) =>
+    `Перезапустить ${name}, чтобы ${on ? "он пошёл через прокси" : "он пошёл напрямую"}?`,
+};

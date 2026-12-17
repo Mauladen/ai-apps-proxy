@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
+  <!-- Монохромная template-иконка AppsProxy для строки меню macOS (22×22 pt @2x). -->
+  <g fill="#000000">
+    <!-- Верхняя стрелка вправо -->
+    <rect x="6" y="13" width="26" height="4" rx="2"/>
+    <polygon points="39,15 30,8 30,22"/>
+    <!-- Нижняя стрелка влево -->
+    <rect x="12" y="27" width="26" height="4" rx="2"/>
+    <polygon points="5,29 14,22 14,36"/>
+  </g>
+</svg>

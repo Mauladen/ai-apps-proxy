@@ -1,0 +1,105 @@
+name: Release macOS
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Проверить версию тега
+        run: |
+          bun -e '
+            const ref = process.env.GITHUB_REF_NAME;
+            const tauri = (await Bun.file("src-tauri/tauri.conf.json").json()).version;
+            const cargo = Bun.TOML.parse(await Bun.file("src-tauri/Cargo.toml").text()).package.version;
+            if (ref !== "v" + tauri || tauri !== cargo) {
+              console.error(`Тег ${ref} не совпадает с версиями: tauri=${tauri}, cargo=${cargo}`);
+              process.exit(1);
+            }
+          '
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run typecheck
+
+      - run: bun run test
+
+      - run: bun run build
+
+      - run: cargo test --locked
+        working-directory: src-tauri
+
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: src-tauri
+
+      - run: bunx playwright install webkit
+
+      # shortcut: e2e/screens.spec.ts пропущен в CI из-за 0.02% порога (playwright.config.ts:35) и разницы рендера SF Pro (src/styles/app.css:10-15) между локальной macOS и runner; вернуть при генерации эталонов на том же runner
+      - run: bunx playwright test e2e/behavior.spec.ts e2e/csp.spec.ts
+
+  build-macos:
+    needs: check
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun tauri build --target aarch64-apple-darwin
+
+      - name: Проверить артефакты сборки
+        run: |
+          test -f "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AppsProxy_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          test -d src-tauri/target/aarch64-apple-darwin/release/bundle/macos/AppsProxy.app
+
+      # shortcut: только unsigned aarch64-apple-darwin DMG; расширить matrix на x86_64/Linux/Windows и Apple signing по мере необходимости
+      - name: Опубликовать DMG в GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dmg="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AppsProxy_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$dmg" --title "$GITHUB_REF_NAME" --generate-notes
+          fi

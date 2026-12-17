@@ -1,0 +1,109 @@
+{
+  "state": {
+    "proxy": {
+      "host": "proxy.example.com",
+      "port": 8000
+    },
+    "legacy": null,
+    "apps": [
+      {
+        "id": "claude-desktop",
+        "name": "Claude Desktop",
+        "installed": true,
+        "running": true,
+        "routed": true,
+        "check": "claude_ai",
+        "icon": null
+      },
+      {
+        "id": "codex",
+        "name": "Codex",
+        "installed": true,
+        "running": false,
+        "routed": false,
+        "check": "openai",
+        "icon": null
+      },
+      {
+        "id": "antigravity",
+        "name": "Antigravity",
+        "installed": true,
+        "running": true,
+        "routed": true,
+        "check": "google",
+        "icon": null
+      },
+      {
+        "id": "antigravity-ide",
+        "name": "Antigravity IDE",
+        "installed": false,
+        "running": false,
+        "routed": false,
+        "check": "google",
+        "icon": null
+      },
+      {
+        "id": "dictator",
+        "name": "Dictator",
+        "installed": false,
+        "running": false,
+        "routed": false,
+        "check": "",
+        "icon": null
+      }
+    ],
+    "service": {
+      "active": true,
+      "up": false,
+      "port": 8907,
+      "pac_ok": true,
+      "conflicts": [
+        "«Wi-Fi»: автонастройка http://127.0.0.1:8080/proxy.pac"
+      ],
+      "agent_stale": false
+    },
+    "claude_code": {
+      "configured": false,
+      "current": false,
+      "detail": null
+    },
+    "codex_cli": {
+      "configured": false,
+      "current": false,
+      "detail": null
+    },
+    "antigravity_cli": {
+      "configured": false,
+      "current": false,
+      "detail": null
+    },
+    "autostart": false
+  },
+  "report": {
+    "link": "ok",
+    "link_note": "",
+    "ip": "203.0.113.7",
+    "country": "CN",
+    "anthropic": {
+      "verdict": "region",
+      "code": "403",
+      "note": "Через прокси до api.anthropic.com не достучаться"
+    },
+    "claude_ai": {
+      "verdict": "region",
+      "code": "403",
+      "note": "claude.ai не обслуживает страну этого IP"
+    },
+    "openai": {
+      "verdict": "region",
+      "code": "403",
+      "note": "OpenAI не обслуживает страну этого IP"
+    },
+    "google": {
+      "verdict": "region",
+      "code": "403",
+      "note": "Google не обслуживает Antigravity в стране CN"
+    }
+  },
+  "overlay": null
+}
