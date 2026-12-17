@@ -96,8 +96,13 @@ fn handshake(saved: &Proxy) -> Handshake {
 /// HTTP-клиент: запросы идут через сохранённый прокси.
 fn client(saved: &Proxy) -> Option<ureq::Agent> {
     let proxy = ureq::Proxy::new(&proxy::url(saved)).ok()?;
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
     ureq::config::Config::builder()
         .proxy(Some(proxy))
+        .tls_config(tls)
         .http_status_as_error(false)
         .timeout_global(Some(HTTP_TIMEOUT))
         .user_agent(USER_AGENT)
@@ -267,10 +272,10 @@ pub fn run(saved: &Proxy) -> Report {
         let openai = scope.spawn(|| check_openai(&agent));
         let google = scope.spawn(|| check_google(&agent, &country));
         (
-            anthropic.join().unwrap_or_default(),
-            claude_ai.join().unwrap_or_default(),
-            openai.join().unwrap_or_default(),
-            google.join().unwrap_or_default(),
+            anthropic.join().unwrap_or_else(|_| Check::unreachable("Ошибка проверки Anthropic")),
+            claude_ai.join().unwrap_or_else(|_| Check::unreachable("Ошибка проверки claude.ai")),
+            openai.join().unwrap_or_else(|_| Check::unreachable("Ошибка проверки OpenAI")),
+            google.join().unwrap_or_else(|_| Check::unreachable("Ошибка проверки Google")),
         )
     });
 
@@ -429,6 +434,21 @@ mod tests {
         let result = handshake_with(port, None, None);
         assert_eq!(result.link, Link::Unreachable);
         assert!(["Прокси не ответил", "Прокси закрыл соединение"].contains(&result.note.as_str()), "{}", result.note);
+    }
+
+    #[test]
+    fn https_request_uses_native_tls_without_panicking() {
+        let (port, seen) = mock_proxy("HTTP/1.1 200 Connection Established\r\n\r\n");
+        let agent = client(&Proxy {
+            host: "127.0.0.1".into(),
+            port,
+            user: None,
+            pass: None,
+        })
+        .unwrap();
+        assert!(get(&agent, "https://example.invalid/", false, None).is_err());
+        let request = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(request.starts_with("CONNECT example.invalid:443 HTTP/1.1\r\n"), "{request}");
     }
 
     #[test]

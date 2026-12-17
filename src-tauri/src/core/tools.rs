@@ -68,7 +68,7 @@ struct WrapperSpec {
 // ---------- общее ----------
 
 fn shell_files_in(home: &Path) -> Vec<PathBuf> {
-    [".zshrc", ".zshenv", ".bash_profile", ".bashrc", ".profile"]
+    [".zshrc", ".zprofile", ".zshenv", ".bash_profile", ".bashrc", ".profile"]
         .iter()
         .map(|name| home.join(name))
         .filter(|path| path.exists())
@@ -422,11 +422,27 @@ exec env \
 }
 
 /// Строка для профиля оболочки: ставит каталог обёртки впереди PATH.
+/// Если каталог уже попал в хвост PATH (например, через ~/.zshenv до ~/.zshrc),
+/// переносит его в начало без дублирования.
 fn path_sh(spec: &WrapperSpec) -> String {
     let body = r#"# AppsProxy: каталог обёртки @BIN@ идёт в PATH первым.
-case ":$PATH:" in
-  *":$HOME/@DIR@/bin:"*) ;;
-  *) PATH="$HOME/@DIR@/bin:$PATH"; export PATH ;;
+case "${PATH:-}:" in
+  "$HOME/@DIR@/bin:"*) ;;
+  *)
+    _appsproxy_bin="$HOME/@DIR@/bin"
+    _appsproxy_new="$_appsproxy_bin"
+    _appsproxy_rest="${PATH:-}:"
+    while [ -n "$_appsproxy_rest" ]; do
+      _appsproxy_p="${_appsproxy_rest%%:*}"
+      _appsproxy_rest="${_appsproxy_rest#*:}"
+      if [ -n "$_appsproxy_p" ] && [ "$_appsproxy_p" != "$_appsproxy_bin" ]; then
+        _appsproxy_new="${_appsproxy_new}:${_appsproxy_p}"
+      fi
+    done
+    PATH="$_appsproxy_new"
+    export PATH
+    unset _appsproxy_bin _appsproxy_new _appsproxy_rest _appsproxy_p
+    ;;
 esac
 "#;
     body.replace("@BIN@", spec.binary).replace("@DIR@", spec.dir)
@@ -439,8 +455,15 @@ fn fish_conf_path_in(spec: &WrapperSpec, home: &Path) -> PathBuf {
 
 fn fish_script(spec: &WrapperSpec) -> String {
     let body = r#"# AppsProxy: каталог обёртки @BIN@ идёт в PATH первым.
-if not contains -- "$HOME/@DIR@/bin" $PATH
-    set -gx PATH "$HOME/@DIR@/bin" $PATH
+set -l _appsproxy_bin "$HOME/@DIR@/bin"
+if test (count $PATH) -eq 0; or test "$PATH[1]" != "$_appsproxy_bin"
+    set -l _appsproxy_rest
+    for p in $PATH
+        if test "$p" != "$_appsproxy_bin"
+            set -a _appsproxy_rest "$p"
+        end
+    end
+    set -gx PATH "$_appsproxy_bin" $_appsproxy_rest
 end
 "#;
     body.replace("@BIN@", spec.binary).replace("@DIR@", spec.dir)
@@ -1077,6 +1100,61 @@ mod tests {
             .unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         assert!(text.starts_with(&format!("{}/bin:/usr/bin:/bin", wrapper_dir_in(&AGY_WRAPPER, &home).display())), "{text}");
+    }
+
+    #[test]
+    fn path_sh_moves_wrapper_to_front_when_already_later_in_path() {
+        let home = temp_home("path-promote");
+        antigravity_cli_enable_in(&home, &saved()).unwrap();
+        let wrapper_bin = format!("{}/bin", wrapper_dir_in(&AGY_WRAPPER, &home).display());
+        let initial_path = format!(
+            "{}/.local/bin:/opt/with space/bin:{wrapper_bin}:/usr/bin:{wrapper_bin}:/bin",
+            home.display()
+        );
+        let expected = format!(
+            "{wrapper_bin}:{}/.local/bin:/opt/with space/bin:/usr/bin:/bin",
+            home.display()
+        );
+
+        let mut shells = vec!["/bin/sh"];
+        if Path::new("/bin/zsh").is_file() {
+            shells.push("/bin/zsh");
+        }
+        for shell in shells {
+            let output = std::process::Command::new(shell)
+                .arg("-c")
+                .arg(format!("set -u; . \"$HOME/{AGY_DIR}/path.sh\"; printf '%s' \"$PATH\""))
+                .env("HOME", &home)
+                .env("PATH", &initial_path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{shell} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "shell={shell}");
+        }
+    }
+
+    #[test]
+    fn wrapper_hooks_and_cleans_existing_zprofile() {
+        let home = temp_home("zprofile");
+        std::fs::write(home.join(".zprofile"), "export PATH=\"$HOME/.local/bin:$PATH\"\n").unwrap();
+        std::fs::write(home.join(".zshrc"), "export A=1\n").unwrap();
+
+        antigravity_cli_enable_in(&home, &saved()).unwrap();
+        let block = profile_block(&AGY_WRAPPER);
+        assert_eq!(
+            std::fs::read_to_string(home.join(".zprofile")).unwrap(),
+            format!("export PATH=\"$HOME/.local/bin:$PATH\"\n{block}")
+        );
+
+        antigravity_cli_disable_in(&home).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(home.join(".zprofile")).unwrap(),
+            "export PATH=\"$HOME/.local/bin:$PATH\"\n"
+        );
     }
 
     #[test]

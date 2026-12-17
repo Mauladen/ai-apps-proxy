@@ -31,11 +31,15 @@ pub struct App {
 }
 
 const OPENAI: [&str; 4] = ["openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"];
-const GOOGLE: [&str; 4] = [
-    "cloudcode-pa.googleapis.com",
-    "daily-cloudcode-pa.googleapis.com",
-    "generativelanguage.googleapis.com",
+const GOOGLE: [&str; 8] = [
     "antigravity.google",
+    "antigravity.google.com",
+    "antigravity-unleash.goog",
+    "antigravity-hub-auto-updater-974169037036.us-central1.run.app",
+    "jetski-webchannel.googleapis.com",
+    "aicode.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
 ];
 
 /// Все программы по порядку, как в таблице оригинала.
@@ -401,7 +405,9 @@ mod tests {
         let mut all = all_domains();
         all.sort();
         all.dedup();
-        assert_eq!(all.len(), 17, "в PAC оригинала 17 адресов");
+        assert_eq!(all.len(), 21, "в PAC 21 уникальный адрес");
+        assert_eq!(domains("antigravity"), GOOGLE);
+        assert_eq!(domains("antigravity-ide"), GOOGLE);
         assert_eq!(domains("dictator").len(), 10);
         assert!(domains("claude-code").is_empty());
         assert!(domains("unknown").is_empty());
