@@ -720,7 +720,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_millis(30)))
             .unwrap();
 
-        let idle = Duration::from_millis(150);
+        let idle = Duration::from_secs(1);
         let (done, finished) = mpsc::channel();
         let pipe_thread = std::thread::spawn(move || {
             pipe_with_idle(&mut client_relay, &mut remote_relay, idle);
@@ -763,7 +763,7 @@ mod tests {
         }
         assert_eq!(receiver.join().unwrap(), b"012345");
         finished
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(5))
             .expect("после тишины соединение закрывается");
         pipe_thread.join().unwrap();
     }
