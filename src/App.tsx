@@ -1,44 +1,59 @@
 import { api } from "./ipc/api";
 import { AppsGroup } from "./components/AppsGroup";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { Header } from "./components/Header";
 import { ProxyCard } from "./components/ProxyCard";
+import { ProxySettingsView } from "./components/ProxySettingsView";
 import { SettingsGroup } from "./components/SettingsGroup";
 import { Toast } from "./components/Toast";
 import { ToolsGroup } from "./components/ToolsGroup";
-import { Wordmark } from "./components/Wordmark";
+import { TOOLS } from "./state/controller";
 import { useController } from "./state/useController";
 
 export default function App() {
   const [model, dispatch] = useController(api);
   const { state, report, busy } = model;
+  const activeCount = state
+    ? state.apps.filter((app) => app.installed && app.routed).length +
+      TOOLS.filter((tool) => tool.info(state).configured).length
+    : 0;
 
   return (
     <>
       {/* data-ready — сигнал для снимков: первое состояние получено и первая проверка прокси закончилась. */}
       <main
-        className="column"
+        className="min-h-screen w-full max-w-[390px] mx-auto bg-background p-page-margin flex flex-col gap-gutter-lg"
         data-ready={state !== null && !model.checking ? "true" : undefined}
       >
-        <Wordmark />
-        <ProxyCard model={model} dispatch={dispatch} />
-        {state && (
-          <AppsGroup
-            state={state}
-            report={report}
-            busy={busy}
-            dispatch={dispatch}
-          />
-        )}
-        {state && (
-          <ToolsGroup
-            state={state}
-            report={report}
-            busy={busy}
-            dispatch={dispatch}
-          />
-        )}
-        {state && (
-          <SettingsGroup state={state} busy={busy} dispatch={dispatch} />
+        {model.view === "settings" ? (
+          <ProxySettingsView model={model} dispatch={dispatch} />
+        ) : (
+          <>
+            <Header
+              activeCount={activeCount}
+              onOpenSettings={() => dispatch({ kind: "openSettings" })}
+            />
+            <ProxyCard model={model} dispatch={dispatch} />
+            {state && (
+              <AppsGroup
+                state={state}
+                report={report}
+                busy={busy}
+                dispatch={dispatch}
+              />
+            )}
+            {state && (
+              <ToolsGroup
+                state={state}
+                report={report}
+                busy={busy}
+                dispatch={dispatch}
+              />
+            )}
+            {state && (
+              <SettingsGroup state={state} busy={busy} dispatch={dispatch} />
+            )}
+          </>
         )}
       </main>
       {model.toast && <Toast text={model.toast.text} />}

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { createMock } from "./mock";
-import type { AppState, Report } from "./types";
+import type { AppState, ProxyDraft, Report } from "./types";
 
 export interface Api {
   getState(): Promise<AppState>;
@@ -15,6 +15,10 @@ export interface Api {
   refreshService(): Promise<void>;
   diagnostics(report: Report | null): Promise<string>;
   demoOverlay(): Promise<"toast" | "dialog" | null>;
+  saveProfile(draft: ProxyDraft): Promise<string>;
+  selectProfile(id: string): Promise<void>;
+  deleteProfile(id: string): Promise<void>;
+  testProxy(draft: ProxyDraft): Promise<Report>;
 }
 
 const tauriApi: Api = {
@@ -29,6 +33,10 @@ const tauriApi: Api = {
   refreshService: () => invoke("refresh_service"),
   diagnostics: (report) => invoke("diagnostics", { report }),
   demoOverlay: () => invoke("demo_overlay"),
+  saveProfile: (draft) => invoke("save_profile", { draft }),
+  selectProfile: (id) => invoke("select_profile", { id }),
+  deleteProfile: (id) => invoke("delete_profile", { id }),
+  testProxy: (draft) => invoke("test_proxy", { draft }),
 };
 
 export const api: Api =

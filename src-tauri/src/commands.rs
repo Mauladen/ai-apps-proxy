@@ -9,7 +9,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager as _, Wry};
 
 use crate::core;
-use crate::model::{AppState, Report};
+use crate::model::{AppState, Proxy, ProxyDraft, Report};
 
 const TRAY_ID: &str = "ai-apps-proxy-tray";
 const MENU_OPEN: &str = "tray-open";
@@ -31,11 +31,18 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tauri::async_runtime::spawn_blocking(work).await.map_err(|err| err.to_string())
 }
 
-/// Пароль и логин окну не нужны — только хост и порт.
+/// Пароль окну не нужен — только признак, что он сохранён.
+fn redact_password(proxy: &mut Proxy) {
+    proxy.has_password = proxy.pass.as_deref().is_some_and(|pass| !pass.is_empty());
+    proxy.pass = None;
+}
+
 fn for_window(mut state: AppState) -> AppState {
     if let Some(proxy) = state.proxy.as_mut() {
-        proxy.user = None;
-        proxy.pass = None;
+        redact_password(proxy);
+    }
+    for profile in state.profiles.iter_mut() {
+        redact_password(&mut profile.proxy);
     }
     state
 }
@@ -50,6 +57,26 @@ async fn get_state(app: AppHandle) -> Result<AppState, String> {
 #[tauri::command]
 async fn save_proxy(raw: String) -> Result<(), String> {
     blocking(move || core::save_proxy(&raw)).await?
+}
+
+#[tauri::command]
+async fn save_profile(draft: ProxyDraft) -> Result<String, String> {
+    blocking(move || core::save_profile(draft)).await?
+}
+
+#[tauri::command]
+async fn select_profile(id: String) -> Result<(), String> {
+    blocking(move || core::select_profile(&id)).await?
+}
+
+#[tauri::command]
+async fn delete_profile(id: String) -> Result<(), String> {
+    blocking(move || core::delete_profile(&id)).await?
+}
+
+#[tauri::command]
+async fn test_proxy(draft: ProxyDraft) -> Result<Report, String> {
+    blocking(move || core::test_proxy(draft)).await?
 }
 
 #[tauri::command]
@@ -350,6 +377,10 @@ pub fn run(start_hidden: bool) {
         .invoke_handler(tauri::generate_handler![
             get_state,
             save_proxy,
+            save_profile,
+            select_profile,
+            delete_profile,
+            test_proxy,
             adopt_legacy,
             check_proxy,
             set_routed,
@@ -379,7 +410,18 @@ mod tests {
 
     /// Все виды демо-режима. Образец каждого лежит в `fixtures/demo/<вид>.json`;
     /// его читают мок фронтенда и `tsc`, поэтому он должен совпадать с тем, что отдают команды.
-    const SCENARIOS: [&str; 9] = ["form", "view", "ok", "warn", "legacy", "tools", "toast", "dialog", "diagnostics"];
+    const SCENARIOS: [&str; 10] = [
+        "form",
+        "view",
+        "ok",
+        "warn",
+        "legacy",
+        "tools",
+        "toast",
+        "dialog",
+        "diagnostics",
+        "settings",
+    ];
 
     #[test]
     fn relay_status_distinguishes_disabled_and_not_responding() {

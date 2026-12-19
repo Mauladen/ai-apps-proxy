@@ -18,7 +18,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"
 dirs = "6"
 plist = "1"
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "socks-proxy"] }
 
 [profile.release]
 opt-level = 2

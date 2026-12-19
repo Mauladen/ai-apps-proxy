@@ -227,3 +227,63 @@ test("кнопка диалога отвечает на Enter без кольц�
   await first.focus();
   await expect(first).toHaveCSS("outline-style", "none");
 });
+
+test("настройки прокси: выбор профиля меняет активный сервер", async ({
+  page,
+}) => {
+  await open(page, "settings");
+  await page.getByRole("button", { name: "Настройки прокси" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Настройка прокси" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: /eu-central\.proxy\.ai:1080/ })
+    .click();
+  await page.getByRole("button", { name: "Назад к статусу" }).click();
+  await expect(page.locator(".endpoint")).toHaveText("eu-central.proxy.ai:1080");
+});
+
+test("новый профиль: SOCKS5, разбор вставки, проверка и сохранение", async ({
+  page,
+}) => {
+  await open(page, "settings");
+  await page.getByRole("button", { name: "Настройки прокси" }).click();
+  await page.getByRole("button", { name: "+ Добавить" }).click();
+
+  // Пустой черновик не уходит на проверку.
+  await page.getByRole("button", { name: "Проверить" }).click();
+  await expect(page.locator(".error")).toHaveText("Укажите хост");
+
+  await page.getByRole("button", { name: "SOCKS5", exact: true }).click();
+  await page
+    .getByRole("button", { name: "HTTP / HTTPS", exact: true })
+    .click();
+  // Вставка полного адреса разбирает протокол, логин, пароль, хост и порт.
+  await page
+    .getByLabel("Хост")
+    .fill("socks5://u:p@new.proxy.ai:1080");
+  await expect(page.getByLabel("Хост")).toHaveValue("new.proxy.ai");
+  await expect(page.getByLabel("Порт")).toHaveValue("1080");
+  await expect(page.getByLabel("Логин")).toHaveValue("u");
+  await expect(page.getByLabel("Пароль")).toHaveValue("p");
+
+  await page.getByRole("button", { name: "Проверить" }).click();
+  await expect(page.getByText("Доступен · 42 ms")).toBeVisible();
+  await page.getByRole("button", { name: "Сохранить и применить" }).click();
+  await expect(page.locator(".endpoint")).toHaveText("new.proxy.ai:1080");
+
+  await page.getByRole("button", { name: "Настройки прокси" }).click();
+  const row = page.getByRole("button", { name: /new\.proxy\.ai:1080/ });
+  await expect(row).toContainText("SOCKS5");
+});
+
+test("«Отмена» в настройках возвращает на главный экран без сохранения", async ({
+  page,
+}) => {
+  await open(page, "settings");
+  await expect(page.locator(".endpoint")).toHaveText("us-west.proxy.ai:8443");
+  await page.getByRole("button", { name: "Настройки прокси" }).click();
+  await page.getByLabel("Хост").fill("changed.example");
+  await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(page.locator(".endpoint")).toHaveText("us-west.proxy.ai:8443");
+});

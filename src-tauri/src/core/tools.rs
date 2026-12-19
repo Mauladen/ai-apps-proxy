@@ -709,6 +709,7 @@ mod tests {
             port: 8080,
             user: None,
             pass: None,
+            ..Proxy::default()
         }
     }
 
@@ -1198,6 +1199,8 @@ mod tests {
             port: 8080,
             user: Some("u".into()),
             pass: Some("p $&;#!'\"".into()),
+
+            ..Proxy::default()
         };
         antigravity_cli_enable_in(&home, &complex).unwrap();
 
@@ -1239,6 +1242,8 @@ mod tests {
             port: 8080,
             user: Some("u".into()),
             pass: Some("secret".into()),
+
+            ..Proxy::default()
         };
         claude_code_enable_in(&home, &private).unwrap();
         assert_eq!(std::fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o600);

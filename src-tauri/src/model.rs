@@ -3,15 +3,59 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Тип прокси.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyProtocol {
+    #[default]
+    Http,
+    Socks5,
+}
+
 /// Сохранённый прокси.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proxy {
     pub host: String,
     pub port: u16,
+    #[serde(default)]
+    pub protocol: ProxyProtocol,
+    /// Пароль сохранён в настройках; окну сам пароль не отдаётся.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_password: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass: Option<String>,
+}
+
+/// Профиль сервера в списке настроек.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyProfile {
+    pub id: String,
+    pub proxy: Proxy,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub latency_ms: Option<u32>,
+}
+
+/// Черновик профиля из формы «Настройка прокси».
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyDraft {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub protocol: ProxyProtocol,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub pass: Option<String>,
+    #[serde(default)]
+    pub keep_password: bool,
 }
 
 /// Настройки от прежней установки (только адрес, без логина).
@@ -84,6 +128,10 @@ pub struct AppState {
     pub antigravity_cli: ToolInfo,
     #[serde(default)]
     pub autostart: bool,
+    #[serde(default)]
+    pub profiles: Vec<ProxyProfile>,
+    #[serde(default)]
+    pub active_profile_id: Option<String>,
 }
 
 /// Связь с прокси (`link` в отчёте оригинала).
@@ -171,6 +219,8 @@ pub struct Report {
     pub openai: Check,
     #[serde(default)]
     pub google: Check,
+    #[serde(default)]
+    pub latency_ms: Option<u32>,
 }
 
 impl Report {

@@ -1,7 +1,8 @@
 //! Хранилище настроек: каталог данных и `config.json`.
 //!
-//! Как у оригинала: три ключа — `proxy` (объект или null), `routed` (id программ
-//! с включённым маршрутом) и `service_port` (порт локального релея или null).
+//! Как у оригинала: `proxy` (объект или null), `routed` (id программ с включённым
+//! маршрутом) и `service_port` (порт локального релея или null); плюс `profiles` и
+//! `active_profile_id` (старый одиночный `proxy` переносится в профиль при чтении).
 //! Оригинал: `config_load` 0x10015807c, `config_save` 0x100158850,
 //! `data_dir` 0x1001624f8, `config_path` 0x1001637c4.
 
@@ -11,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Proxy;
+use crate::model::{Proxy, ProxyProfile};
 
 /// Имя каталога приложения в «Application Support».
 pub const APP_DIR_NAME: &str = "AIAppsProxy";
@@ -31,11 +32,44 @@ pub struct Config {
     /// Порт локального релея.
     #[serde(default)]
     pub service_port: Option<u16>,
+    /// Сохранённые профили прокси.
+    #[serde(default)]
+    pub profiles: Vec<ProxyProfile>,
+    /// Выбранный профиль.
+    #[serde(default)]
+    pub active_profile_id: Option<String>,
 }
 
 impl Config {
     pub fn port(&self) -> u16 {
         self.service_port.unwrap_or(DEFAULT_PORT)
+    }
+
+    /// Переносит старый одиночный `proxy` в профиль и держит `proxy` в согласии
+    /// с активным профилем (остальной код по-прежнему читает `proxy`).
+    pub fn ensure_profiles(&mut self) {
+        if self.profiles.is_empty()
+            && let Some(proxy) = self.proxy.clone()
+        {
+            self.profiles.push(ProxyProfile {
+                id: "default".into(),
+                proxy,
+                country: None,
+                latency_ms: None,
+            });
+            self.active_profile_id = Some("default".into());
+        }
+        let active = self
+            .active_profile_id
+            .as_ref()
+            .and_then(|id| self.profiles.iter().find(|profile| &profile.id == id));
+        match active {
+            Some(profile) => self.proxy = Some(profile.proxy.clone()),
+            None => {
+                self.active_profile_id = None;
+                self.proxy = None;
+            }
+        }
     }
 }
 
@@ -75,7 +109,9 @@ pub fn load() -> Result<Config, String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
         Err(_) => return Err(damaged(&path)),
     };
-    serde_json::from_slice::<Config>(&bytes).map_err(|_| damaged(&path))
+    let mut config = serde_json::from_slice::<Config>(&bytes).map_err(|_| damaged(&path))?;
+    config.ensure_profiles();
+    Ok(config)
 }
 
 fn damaged(path: &Path) -> String {
@@ -156,18 +192,46 @@ mod tests {
             proxy: Some(Proxy {
                 host: "example.com".into(),
                 port: 8000,
-                user: None,
-                pass: None,
+                ..Proxy::default()
             }),
             routed: vec!["antigravity".into()],
             service_port: Some(8907),
+            profiles: Vec::new(),
+            active_profile_id: None,
         };
         let text = serde_json::to_string_pretty(&config).unwrap();
-        assert!(text.contains("\"proxy\": {\n    \"host\": \"example.com\",\n    \"port\": 8000\n  }"), "{text}");
+        assert!(text.contains("\"proxy\": {\n    \"host\": \"example.com\",\n    \"port\": 8000,\n    \"protocol\": \"http\"\n  }"), "{text}");
         assert!(!text.contains("\"user\""), "{text}");
         let back: Config = serde_json::from_str(&text).unwrap();
         assert_eq!(back, config);
         assert_eq!(Config::default().port(), DEFAULT_PORT);
+    }
+
+    #[test]
+    fn ensure_profiles_migrates_legacy_proxy_and_follows_active_profile() {
+        let mut config = Config {
+            proxy: Some(Proxy { host: "old.example".into(), port: 8080, ..Proxy::default() }),
+            ..Config::default()
+        };
+        config.ensure_profiles();
+        assert_eq!(config.active_profile_id.as_deref(), Some("default"));
+        assert_eq!(config.profiles.len(), 1);
+        assert_eq!(config.profiles[0].proxy.host, "old.example");
+
+        config.profiles.push(ProxyProfile {
+            id: "second".into(),
+            proxy: Proxy { host: "new.example".into(), port: 1080, ..Proxy::default() },
+            country: Some("DE".into()),
+            latency_ms: Some(68),
+        });
+        config.active_profile_id = Some("second".into());
+        config.ensure_profiles();
+        assert_eq!(config.proxy.as_ref().unwrap().host, "new.example");
+
+        config.active_profile_id = Some("gone".into());
+        config.ensure_profiles();
+        assert_eq!(config.active_profile_id, None);
+        assert!(config.proxy.is_none());
     }
 
     #[test]

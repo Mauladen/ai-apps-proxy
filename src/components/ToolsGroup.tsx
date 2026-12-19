@@ -8,10 +8,11 @@ import {
 } from "../state/controller";
 import { T } from "../lib/texts";
 
-import { GroupTitle } from "./GroupTitle";
-import type { GroupProps } from "./GroupTitle";
-import { StatusPill } from "./StatusPill";
-import { Switch } from "./Switch";
+import { Badge } from "./ui/Badge";
+import { Card } from "./ui/Card";
+import { Section } from "./ui/Section";
+import { Switch } from "./ui/Switch";
+import type { GroupProps } from "./ui/Section";
 
 export function ToolsGroup({
   state,
@@ -19,10 +20,10 @@ export function ToolsGroup({
   busy,
   dispatch,
 }: GroupProps & { report: Report | null }) {
+  const active = TOOLS.filter((tool) => tool.info(state).configured).length;
   return (
-    <section className="group">
-      <GroupTitle>{T.terminal}</GroupTitle>
-      <div className="card">
+    <Section title={T.terminal} meta={T.countOf(active, TOOLS.length)}>
+      <Card variant="outlined" divided>
         {TOOLS.map(({ id, name, check, wrapper, info }) => {
           const isBusy = busy.has(id);
           const tool = info(state);
@@ -30,14 +31,23 @@ export function ToolsGroup({
           const warning = toolWarning(tool, check, report);
           const problem = toolProblem(tool);
           return (
-            <div className="row tool-row" key={id}>
-              <div className="tool-text">
-                <span className="name">{name}</span>
-                {problem && <span className="tool-problem">{problem}</span>}
+            <div
+              className="p-gutter-md flex items-start justify-between gap-gutter-sm tool-row"
+              key={id}
+            >
+              <div className="flex flex-col items-start gap-gutter-xs min-w-0 flex-1">
+                <span className="font-title text-title-sm text-on-surface">
+                  {name}
+                </span>
+                {problem && (
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    {problem}
+                  </p>
+                )}
                 {wrapper && on && (
                   <button
                     type="button"
-                    className="tool-path"
+                    className="tool-path font-mono text-mono-sm text-on-surface-variant hover:text-on-surface text-left cursor-pointer"
                     title={T.copyPath}
                     onClick={() => {
                       void copyText(wrapper).then(
@@ -53,8 +63,8 @@ export function ToolsGroup({
                     {wrapper}
                   </button>
                 )}
+                {warning && <Badge tone="now">{warning}</Badge>}
               </div>
-              {warning && <StatusPill tone="now">{warning}</StatusPill>}
               <Switch
                 on={on}
                 name={name}
@@ -64,7 +74,7 @@ export function ToolsGroup({
             </div>
           );
         })}
-      </div>
-    </section>
+      </Card>
+    </Section>
   );
 }

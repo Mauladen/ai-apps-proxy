@@ -1,0 +1,142 @@
+{
+  "state": {
+    "proxy": {
+      "host": "us-west.proxy.ai",
+      "port": 8443,
+      "protocol": "socks5"
+    },
+    "legacy": null,
+    "apps": [
+      {
+        "id": "claude-desktop",
+        "name": "Claude Desktop",
+        "installed": true,
+        "running": true,
+        "routed": true,
+        "check": "claude_ai",
+        "icon": null
+      },
+      {
+        "id": "codex",
+        "name": "Codex",
+        "installed": true,
+        "running": false,
+        "routed": false,
+        "check": "openai",
+        "icon": null
+      },
+      {
+        "id": "antigravity",
+        "name": "Antigravity",
+        "installed": true,
+        "running": true,
+        "routed": true,
+        "check": "google",
+        "icon": null
+      },
+      {
+        "id": "antigravity-ide",
+        "name": "Antigravity IDE",
+        "installed": false,
+        "running": false,
+        "routed": false,
+        "check": "google",
+        "icon": null
+      },
+      {
+        "id": "dictator",
+        "name": "Dictator",
+        "installed": false,
+        "running": false,
+        "routed": false,
+        "check": "",
+        "icon": null
+      }
+    ],
+    "service": {
+      "active": true,
+      "up": true,
+      "port": 8907,
+      "pac_ok": true,
+      "conflicts": [],
+      "agent_stale": false
+    },
+    "claude_code": {
+      "configured": false,
+      "current": false,
+      "detail": null
+    },
+    "codex_cli": {
+      "configured": false,
+      "current": false,
+      "detail": null
+    },
+    "antigravity_cli": {
+      "configured": false,
+      "current": false,
+      "detail": null
+    },
+    "autostart": false,
+    "profiles": [
+      {
+        "id": "us-west",
+        "proxy": {
+          "host": "us-west.proxy.ai",
+          "port": 8443,
+          "protocol": "socks5"
+        },
+        "country": "US",
+        "latency_ms": 42
+      },
+      {
+        "id": "eu-central",
+        "proxy": {
+          "host": "eu-central.proxy.ai",
+          "port": 1080,
+          "protocol": "http"
+        },
+        "country": "DE",
+        "latency_ms": 68
+      },
+      {
+        "id": "jp-tokyo",
+        "proxy": {
+          "host": "jp-tokyo.proxy.ai",
+          "port": 8443,
+          "protocol": "socks5"
+        },
+        "country": "JP",
+        "latency_ms": 115
+      }
+    ],
+    "active_profile_id": "us-west"
+  },
+  "report": {
+    "link": "ok",
+    "link_note": "",
+    "ip": "203.0.113.7",
+    "country": "US",
+    "anthropic": {
+      "verdict": "ok",
+      "code": "400",
+      "note": null
+    },
+    "claude_ai": {
+      "verdict": "ok",
+      "code": "200",
+      "note": null
+    },
+    "openai": {
+      "verdict": "ok",
+      "code": "200",
+      "note": null
+    },
+    "google": {
+      "verdict": "ok",
+      "code": "400",
+      "note": null
+    },
+    "latency_ms": 42
+  },
+  "overlay": null
+}

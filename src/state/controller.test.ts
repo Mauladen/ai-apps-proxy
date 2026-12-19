@@ -8,12 +8,16 @@ import {
   BUSY_ADOPT,
   BUSY_AUTOSTART,
   BUSY_DIAGNOSTICS,
+  BUSY_PROFILE,
   BUSY_SAVE,
   BUSY_SERVICE,
   OPEN_BUSY_MS,
   TOOLS,
   appWarning,
+  draftError,
+  emptyDraft,
   initialModel,
+  parseDraftPaste,
   proxyStatus,
   proxySub,
   reduce,
@@ -87,6 +91,20 @@ function fakeApi(overrides: Partial<Api> = {}) {
       return "{}";
     },
     demoOverlay: async () => null,
+    saveProfile: async (draft) => {
+      calls.push(`saveProfile ${draft.host}:${draft.port}`);
+      return draft.id ?? "p-1";
+    },
+    selectProfile: async (id) => {
+      calls.push(`selectProfile ${id}`);
+    },
+    deleteProfile: async (id) => {
+      calls.push(`deleteProfile ${id}`);
+    },
+    testProxy: async (draft) => {
+      calls.push(`testProxy ${draft.host}:${draft.port}`);
+      return report();
+    },
     ...overrides,
   };
   return { api, calls };
@@ -1032,5 +1050,225 @@ describe("что видит окно", () => {
     expect(
       showForm(handle([{ kind: "edit" }], handle(first()).model).model),
     ).toBe(true);
+  });
+});
+
+
+describe("настройки прокси", () => {
+  it("разбор вставленного адреса и проверка черновика", () => {
+    expect(parseDraftPaste("socks5://u:p@h.example:1080")).toEqual({
+      protocol: "socks5",
+      host: "h.example",
+      port: 1080,
+      user: "u",
+      pass: "p",
+      keep_password: false,
+    });
+    expect(parseDraftPaste("https://u@h:443/")).toMatchObject({
+      protocol: "http",
+      host: "h",
+      port: 443,
+      user: "u",
+      pass: null,
+    });
+    expect(parseDraftPaste("http://[2001:db8::1]:8080")).toMatchObject({
+      host: "2001:db8::1",
+      port: 8080,
+    });
+    expect(parseDraftPaste("h.example:8080")).toBeNull();
+    expect(parseDraftPaste("ftp://h:21")).toBeNull();
+    expect(parseDraftPaste("socks5://h")).toBeNull();
+
+    const base = { ...emptyDraft(), host: "h", port: 8080 };
+    expect(draftError(base)).toBeNull();
+    expect(draftError({ ...base, host: " " })).toBe("Укажите хост");
+    expect(draftError({ ...base, host: "a/b" })).toBe(
+      "«a/b» не похоже на адрес прокси",
+    );
+    expect(draftError({ ...base, port: 0 })).toBe(
+      "«0» не похоже на порт (нужно число 1–65535)",
+    );
+    expect(draftError({ ...base, port: 70000 })).toBe(
+      "«70000» не похоже на порт (нужно число 1–65535)",
+    );
+    expect(draftError({ ...base, pass: "secret" })).toBe(
+      "Есть пароль, но нет логина",
+    );
+  });
+
+  it("открытие настроек, профиль, черновик, проверка и сохранение", () => {
+    const ready = handle([
+      ...first("settings"),
+      { kind: "report", report: report(), seq: 1 },
+    ]).model;
+
+    const opened = handle([{ kind: "openSettings" }], ready).model;
+    expect(opened.view).toBe("settings");
+    expect(opened.draft).toEqual({
+      id: "us-west",
+      protocol: "socks5",
+      host: "us-west.proxy.ai",
+      port: 8443,
+      user: null,
+      pass: null,
+      keep_password: false,
+    });
+
+    const added = handle([{ kind: "addProfile" }], opened).model;
+    expect(added.draft).toEqual(emptyDraft());
+    const picked = handle([{ kind: "profileClicked", id: "eu-central" }], opened);
+    expect(picked.actions).toEqual([{ kind: "selectProfile", id: "eu-central" }]);
+    expect(picked.model.draft).toMatchObject({
+      id: "eu-central",
+      protocol: "http",
+      host: "eu-central.proxy.ai",
+      port: 1080,
+    });
+    expect(picked.model.busy.has(BUSY_PROFILE)).toBe(true);
+
+    const changed = handle(
+      [
+        {
+          kind: "draftChange",
+          patch: { host: "h.example", port: 8080, user: "u", pass: "p" },
+        },
+      ],
+      added,
+    ).model;
+    expect(changed.draft).toMatchObject({
+      host: "h.example",
+      port: 8080,
+      user: "u",
+      pass: "p",
+    });
+
+    const seq = changed.draftTest.seq + 1;
+    const testing = handle([{ kind: "testDraft" }], changed);
+    expect(testing.actions).toEqual([
+      { kind: "testProxy", draft: changed.draft, seq },
+    ]);
+    expect(testing.model.draftTest).toMatchObject({
+      checking: true,
+      report: null,
+      error: "",
+    });
+    const reported = handle(
+      [{ kind: "draftReport", report: report(), seq }],
+      testing.model,
+    );
+    expect(reported.model.draftTest).toMatchObject({
+      checking: false,
+      report: report(),
+      error: "",
+    });
+    // Старый ответ проверки не перетирает новый черновик.
+    expect(
+      handle(
+        [{ kind: "draftReport", report: report("warn"), seq: 0 }],
+        testing.model,
+      ),
+    ).toEqual({ model: testing.model, actions: [] });
+
+    const invalid = handle([{ kind: "saveDraft" }], added);
+    expect(invalid.actions).toEqual([]);
+    expect(invalid.model.draftTest.error).toBe("Укажите хост");
+
+    const saving = handle([{ kind: "saveDraft" }], changed);
+    expect(saving.actions).toEqual([
+      { kind: "saveProfile", draft: changed.draft },
+    ]);
+    expect(saving.model.busy.has(BUSY_PROFILE)).toBe(true);
+
+    const saved = handle([{ kind: "profileSaved" }], saving.model);
+    expect(saved.model).toMatchObject({
+      view: "home",
+      draft: null,
+      checking: true,
+      report: null,
+    });
+    expect(saved.model.busy.has(BUSY_PROFILE)).toBe(false);
+    expect(saved.actions).toEqual([{ kind: "checkProxy", seq: 2 }]);
+    expect(saved.model.draftTest.seq).toBe(saving.model.draftTest.seq + 1);
+
+    const closed = handle([{ kind: "closeSettings" }], opened);
+    expect(closed.model).toMatchObject({ view: "home", draft: null });
+  });
+
+  it("runAction: проверка черновика, сохранение и выбор профиля", async () => {
+    const ok = fakeApi();
+    expect(
+      await runAction({ kind: "testProxy", draft: emptyDraft(), seq: 1 }, ok.api),
+    ).toEqual([{ kind: "draftReport", report: report(), seq: 1 }]);
+    const bad = fakeApi({ testProxy: fails("Прокси не ответил") });
+    expect(
+      await runAction(
+        { kind: "testProxy", draft: emptyDraft(), seq: 1 },
+        bad.api,
+      ),
+    ).toEqual([
+      { kind: "draftError", text: "Прокси не ответил", seq: 1 },
+    ]);
+
+    const save = fakeApi();
+    const draft = { ...emptyDraft(), host: "h.example", port: 8080 };
+    expect(
+      await runAction({ kind: "saveProfile", draft }, save.api),
+    ).toEqual([{ kind: "profileSaved" }, { kind: "state", state: state() }]);
+    expect(save.calls).toEqual(["saveProfile h.example:8080", "getState"]);
+
+    const failedSave = fakeApi({ saveProfile: fails("Диск недоступен") });
+    expect(
+      await runAction({ kind: "saveProfile", draft }, failedSave.api),
+    ).toEqual([
+      { kind: "draftError", text: "Диск недоступен" },
+      { kind: "done", id: BUSY_PROFILE },
+    ]);
+
+    const select = fakeApi();
+    expect(
+      await runAction({ kind: "selectProfile", id: "us-west" }, select.api),
+    ).toEqual([
+      { kind: "done", id: BUSY_PROFILE },
+      { kind: "state", state: state() },
+      { kind: "check" },
+    ]);
+    expect(select.calls).toEqual(["selectProfile us-west", "getState"]);
+
+    const remove = fakeApi();
+    expect(
+      await runAction({ kind: "deleteProfile", id: "old" }, remove.api),
+    ).toEqual([
+      { kind: "done", id: BUSY_PROFILE },
+      { kind: "state", state: state() },
+      { kind: "check" },
+    ]);
+    expect(remove.calls).toEqual(["deleteProfile old", "getState"]);
+
+    const removeLast = fakeApi({ getState: async () => state("form") });
+    expect(
+      await runAction({ kind: "deleteProfile", id: "only" }, removeLast.api),
+    ).toEqual([
+      { kind: "done", id: BUSY_PROFILE },
+      { kind: "state", state: state("form") },
+    ]);
+  });
+});
+
+describe("удаление профиля в настройках", () => {
+  it("свежее состояние без редактируемого профиля сбрасывает черновик", () => {
+    const ready = handle([
+      ...first("settings"),
+      { kind: "report", report: report(), seq: 1 },
+    ]).model;
+    const opened = handle([{ kind: "openSettings" }], ready).model;
+    const next = state("settings");
+    next.profiles = next.profiles.filter((profile) => profile.id !== "us-west");
+    next.active_profile_id = "eu-central";
+    const updated = handle([{ kind: "state", state: next }], opened).model;
+    expect(updated.draft).toMatchObject({
+      id: "eu-central",
+      host: "eu-central.proxy.ai",
+    });
+    expect(updated.draftTest.report).toBeNull();
   });
 });

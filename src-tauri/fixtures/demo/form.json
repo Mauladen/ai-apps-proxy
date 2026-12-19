@@ -72,7 +72,9 @@
       "current": false,
       "detail": null
     },
-    "autostart": false
+    "autostart": false,
+    "profiles": [],
+    "active_profile_id": null
   },
   "report": {
     "link": "ok",
@@ -98,7 +100,8 @@
       "verdict": "ok",
       "code": "400",
       "note": null
-    }
+    },
+    "latency_ms": 42
   },
   "overlay": null
 }

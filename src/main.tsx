@@ -1,7 +1,13 @@
 import { createRoot } from "react-dom/client";
 
+import "@fontsource/red-hat-text/600.css";
+import "@fontsource/red-hat-text/700.css";
+import "@fontsource/radio-canada-big/400.css";
+import "@fontsource/radio-canada-big/500.css";
+import "@fontsource/radio-canada-big/600.css";
+import "@fontsource/source-code-pro/500.css";
+
 import App from "./App";
-import "./styles/tokens.css";
 import "./styles/app.css";
 
 createRoot(document.getElementById("root")!).render(<App />);

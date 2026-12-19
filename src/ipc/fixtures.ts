@@ -7,6 +7,7 @@ import tools from "../../src-tauri/fixtures/demo/tools.json";
 import toast from "../../src-tauri/fixtures/demo/toast.json";
 import dialog from "../../src-tauri/fixtures/demo/dialog.json";
 import diagnostics from "../../src-tauri/fixtures/demo/diagnostics.json";
+import settings from "../../src-tauri/fixtures/demo/settings.json";
 
 import type { DemoFixture } from "./types";
 
@@ -29,6 +30,7 @@ const fixtures = {
   toast,
   dialog,
   diagnostics,
+  settings,
 } satisfies Record<string, Shape<DemoFixture>>;
 
 export const FIXTURES = fixtures as Record<string, DemoFixture>;

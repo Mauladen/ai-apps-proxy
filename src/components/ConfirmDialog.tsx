@@ -4,7 +4,9 @@ import type { Confirm } from "../state/controller";
 import type { Dispatch } from "../state/useController";
 import { T } from "../lib/texts";
 
-import { PillButton } from "./PillButton";
+import { Button } from "./ui/Button";
+import { Card } from "./ui/Card";
+import { WarningIcon } from "./ui/Icons";
 
 export function ConfirmDialog({
   confirm,
@@ -23,27 +25,48 @@ export function ConfirmDialog({
   }, [dispatch]);
 
   return (
-    <div className="backdrop">
-      <div className="dialog" role="dialog" aria-modal="true">
-        <p>{confirm.text}</p>
-        <div className="dialog-actions">
-          <PillButton
-            variant="ghost"
-            size={36}
+    <div
+      className="fixed inset-0 z-20 bg-scrim-overlay flex items-center justify-center p-gutter-lg"
+      role="dialog"
+      aria-modal="true"
+    >
+      <Card
+        variant="elevated"
+        surface="dialog"
+        className="p-gutter-lg gap-gutter-md shadow-lg max-w-[360px]"
+      >
+        <div className="flex items-start gap-gutter-md">
+          <span
+            className="inline-flex items-center justify-center w-10 h-10 rounded-md bg-warning-container text-on-warning-container shrink-0"
+            aria-hidden="true"
+          >
+            <WarningIcon />
+          </span>
+          <div className="flex flex-col gap-gutter-xs min-w-0">
+            <p className="font-headline text-title-md text-on-surface text-balance">
+              {confirm.text}
+            </p>
+          </div>
+        </div>
+
+        <footer className="flex items-center justify-end gap-gutter-sm pt-gutter-xs">
+          <Button
+            variant="secondary"
+            size="md"
             onClick={() => dispatch({ kind: "confirmCancel" })}
           >
             {T.cancel}
-          </PillButton>
-          <PillButton
-            variant="ink"
-            size={36}
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
             autoFocus
             onClick={() => dispatch({ kind: "confirmOk" })}
           >
             {confirm.ok}
-          </PillButton>
-        </div>
-      </div>
+          </Button>
+        </footer>
+      </Card>
     </div>
   );
 }

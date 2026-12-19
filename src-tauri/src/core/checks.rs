@@ -4,11 +4,11 @@
 //! HTTP-клиент 0x100216f54, GET-текст 0x10021a7c0.
 
 use std::io::{Read, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::model::{Check, Link, Proxy, Report};
+use crate::model::{Check, Link, Proxy, ProxyProtocol, Report};
 
-use super::{config, proxy};
+use super::proxy;
 
 /// Таймаут подключения к прокси.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,6 +42,22 @@ struct Handshake {
 
 /// Подключается к прокси и читает первую строку ответа на пробный `CONNECT`.
 fn handshake(saved: &Proxy) -> Handshake {
+    if saved.protocol == ProxyProtocol::Socks5 {
+        return match super::relay::socks5_connect(saved, "api.ipify.org", 443, CONNECT_TIMEOUT) {
+            Ok(_) => Handshake {
+                link: Link::Ok,
+                note: String::new(),
+            },
+            Err(err) => Handshake {
+                link: match err.kind {
+                    super::relay::SocksErrorKind::Auth => Link::Auth,
+                    super::relay::SocksErrorKind::Refused => Link::Refused,
+                    super::relay::SocksErrorKind::Unreachable => Link::Unreachable,
+                },
+                note: err.note,
+            },
+        };
+    }
     let fail = |note: String| Handshake {
         link: Link::Unreachable,
         note,
@@ -246,7 +262,10 @@ fn check_google(agent: &ureq::Agent, country: &str) -> Check {
 
 /// Проверка сохранённого прокси.
 pub fn run(saved: &Proxy) -> Report {
+    let started = Instant::now();
     let handshake = handshake(saved);
+    let latency_ms = (handshake.link == Link::Ok)
+        .then(|| started.elapsed().as_millis().min(u32::MAX as u128) as u32);
     if handshake.link != Link::Ok {
         return Report::failed(handshake.link, handshake.note);
     }
@@ -254,6 +273,7 @@ pub fn run(saved: &Proxy) -> Report {
         return Report {
             link: Link::Ok,
             link_note: "Не удалось подготовить проверку".into(),
+            latency_ms,
             ..Report::failed(Link::Ok, String::new())
         };
     };
@@ -288,17 +308,10 @@ pub fn run(saved: &Proxy) -> Report {
         claude_ai,
         openai,
         google,
+        latency_ms,
     }
 }
 
-/// Команда `check_proxy`: читает настройки и проверяет сохранённый прокси.
-pub fn check_proxy() -> Result<Report, String> {
-    let config = config::load()?;
-    match config.proxy {
-        Some(proxy) => Ok(run(&proxy)),
-        None => Err("Прокси ещё не сохранён".into()),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -311,6 +324,7 @@ mod tests {
             port: 1,
             user: None,
             pass: None,
+            ..Proxy::default()
         }
     }
 
@@ -328,6 +342,8 @@ mod tests {
             port: 8080,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         };
         assert!(client(&ipv6).is_some(), "IPv6-прокси без логина");
         let with_login = Proxy {
@@ -335,8 +351,19 @@ mod tests {
             port: 8080,
             user: Some("u".into()),
             pass: Some("p".into()),
+
+            ..Proxy::default()
         };
         assert!(client(&with_login).is_some(), "IPv6-прокси с логином");
+        let socks = Proxy {
+            host: "127.0.0.1".into(),
+            port: 1080,
+            protocol: ProxyProtocol::Socks5,
+            user: Some("u".into()),
+            pass: Some("p".into()),
+            ..Proxy::default()
+        };
+        assert!(client(&socks).is_some(), "SOCKS5-прокси с логином");
     }
 
     /// Подставной прокси: читает запрос, отвечает `answer` и закрывает соединение.
@@ -374,6 +401,8 @@ mod tests {
             port,
             user: user.map(str::to_owned),
             pass: pass.map(str::to_owned),
+
+            ..Proxy::default()
         })
     }
 
@@ -392,7 +421,9 @@ mod tests {
                     host: String::new(),
                     port: 0,
                     user: Some("user".into()),
-                    pass: Some("pass".into())
+                    pass: Some("pass".into()),
+
+                    ..Proxy::default()
                 })
                 .unwrap()
             )
@@ -444,6 +475,8 @@ mod tests {
             port,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         })
         .unwrap();
         assert!(get(&agent, "https://example.invalid/", false, None).is_err());

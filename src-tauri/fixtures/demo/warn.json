@@ -2,7 +2,8 @@
   "state": {
     "proxy": {
       "host": "proxy.example.com",
-      "port": 8000
+      "port": 8000,
+      "protocol": "http"
     },
     "legacy": null,
     "apps": [
@@ -77,7 +78,20 @@
       "current": false,
       "detail": null
     },
-    "autostart": false
+    "autostart": false,
+    "profiles": [
+      {
+        "id": "default",
+        "proxy": {
+          "host": "proxy.example.com",
+          "port": 8000,
+          "protocol": "http"
+        },
+        "country": "US",
+        "latency_ms": 42
+      }
+    ],
+    "active_profile_id": "default"
   },
   "report": {
     "link": "ok",
@@ -103,7 +117,8 @@
       "verdict": "region",
       "code": "403",
       "note": "Google не обслуживает Antigravity в стране CN"
-    }
+    },
+    "latency_ms": 42
   },
   "overlay": null
 }

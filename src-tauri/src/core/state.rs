@@ -33,5 +33,7 @@ pub fn collect() -> AppState {
         codex_cli: tools::codex_cli_state(config.proxy.as_ref()),
         antigravity_cli: tools::antigravity_cli_state(config.proxy.as_ref()),
         autostart: autostart::autostart_enabled_in(&config::home_dir()),
+        profiles: config.profiles.clone(),
+        active_profile_id: config.active_profile_id.clone(),
     }
 }

@@ -106,3 +106,39 @@ it("отдаёт отчёт и подсказку своего вида", async 
   expect(await mock("?demo=toast&delay=0").demoOverlay()).toBe("toast");
   expect(await mock().demoOverlay()).toBeNull();
 });
+
+it("профили: сохраняет, выбирает, удаляет и проверяет черновик", async () => {
+  const api = mock("?demo=settings&delay=0");
+  const draft = {
+    id: null,
+    protocol: "socks5" as const,
+    host: "h.example",
+    port: 1080,
+    user: "u",
+    pass: "p",
+    keep_password: false,
+  };
+  const id = await api.saveProfile(draft);
+  expect(await api.getState()).toMatchObject({
+    active_profile_id: id,
+    proxy: {
+      host: "h.example",
+      port: 1080,
+      protocol: "socks5",
+      has_password: true,
+    },
+  });
+  await api.selectProfile("us-west");
+  expect((await api.getState()).proxy).toMatchObject({
+    host: "us-west.proxy.ai",
+    port: 8443,
+  });
+  await api.deleteProfile(id);
+  expect(
+    (await api.getState()).profiles.some((profile) => profile.id === id),
+  ).toBe(false);
+  expect((await api.testProxy(draft)).latency_ms).toBe(42);
+  await expect(
+    api.saveProfile({ ...draft, port: 0 }),
+  ).rejects.toBe("«0» не похоже на порт (нужно число 1–65535)");
+});

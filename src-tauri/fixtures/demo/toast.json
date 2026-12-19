@@ -2,7 +2,8 @@
   "state": {
     "proxy": {
       "host": "proxy.example.com",
-      "port": 8000
+      "port": 8000,
+      "protocol": "http"
     },
     "legacy": null,
     "apps": [
@@ -75,7 +76,20 @@
       "current": false,
       "detail": null
     },
-    "autostart": false
+    "autostart": false,
+    "profiles": [
+      {
+        "id": "default",
+        "proxy": {
+          "host": "proxy.example.com",
+          "port": 8000,
+          "protocol": "http"
+        },
+        "country": "US",
+        "latency_ms": 42
+      }
+    ],
+    "active_profile_id": "default"
   },
   "report": {
     "link": "ok",
@@ -101,7 +115,8 @@
       "verdict": "ok",
       "code": "400",
       "note": null
-    }
+    },
+    "latency_ms": 42
   },
   "overlay": "toast"
 }

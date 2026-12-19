@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 
-use crate::model::Proxy;
+use crate::model::{Proxy, ProxyProtocol};
 
 use super::config;
 
@@ -30,7 +30,7 @@ pub fn is_clean_host(text: &str) -> bool {
 ///
 /// Правила оригинала:
 /// 1. обрезать пробелы; пустая строка — ошибка;
-/// 2. схема `http`/`https` отбрасывается, `socks4`/`socks5`/`socks5h` — ошибка, прочая — «непонятный тип»;
+/// 2. схема `http`/`https` — HTTP-прокси, `socks5`/`socks5h` — SOCKS5, `socks4`/`socks4a` — ошибка, прочая — «непонятный тип»;
 /// 3. от адреса отрезается всё с первого `/`;
 /// 4. пробелы и `,` `|` `;` работают разделителями, пустые куски выбрасываются, куски склеиваются через `:`;
 /// 5. есть `@`: та часть, что похожа на `хост:порт`, — адрес, другая — `логин:пароль`;
@@ -41,15 +41,16 @@ pub fn parse(raw: &str) -> Result<Proxy, String> {
         return Err("пустая строка".into());
     }
 
-    let address = match raw.split_once("://") {
+    let (address, protocol) = match raw.split_once("://") {
         Some((scheme, rest)) => match scheme {
-            "http" | "https" => rest,
-            "socks4" | "socks5" | "socks5h" => {
-                return Err("SOCKS-прокси не поддерживается, нужен HTTP(S)-прокси".into());
+            "http" | "https" => (rest, ProxyProtocol::Http),
+            "socks5" | "socks5h" => (rest, ProxyProtocol::Socks5),
+            "socks4" | "socks4a" => {
+                return Err("SOCKS4 не поддерживается, нужен SOCKS5 или HTTP(S)-прокси".into());
             }
             other => return Err(format!("непонятный тип прокси «{other}»")),
         },
-        None => raw,
+        None => (raw, ProxyProtocol::Http),
     };
 
     let authority = address.split('/').next().unwrap_or("");
@@ -136,7 +137,14 @@ pub fn parse(raw: &str) -> Result<Proxy, String> {
         None => (None, None),
     };
 
-    Ok(Proxy { host, port, user, pass })
+    Ok(Proxy {
+        host,
+        port,
+        protocol,
+        has_password: false,
+        user,
+        pass,
+    })
 }
 
 fn looks_like_host_port(text: &str) -> bool {
@@ -166,8 +174,12 @@ pub fn percent_encode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Адрес прокси для программ: `http://[логин:пароль@]хост:порт`.
+/// Адрес прокси для программ: `http://` или `socks5h://` + `[логин:пароль@]хост:порт`.
 pub fn url(proxy: &Proxy) -> String {
+    let scheme = match proxy.protocol {
+        ProxyProtocol::Http => "http",
+        ProxyProtocol::Socks5 => "socks5h",
+    };
     let host = if proxy.host.contains(':') {
         format!("[{}]", proxy.host)
     } else {
@@ -175,13 +187,13 @@ pub fn url(proxy: &Proxy) -> String {
     };
     match &proxy.user {
         Some(user) if !user.is_empty() => format!(
-            "http://{}:{}@{}:{}",
+            "{scheme}://{}:{}@{}:{}",
             percent_encode(user),
             percent_encode(proxy.pass.as_deref().unwrap_or("")),
             host,
             proxy.port
         ),
-        _ => format!("http://{host}:{}", proxy.port),
+        _ => format!("{scheme}://{host}:{}", proxy.port),
     }
 }
 
@@ -224,6 +236,7 @@ fn proxy_from_parts(host: Option<&str>, port: Option<&str>, user: Option<&str>, 
         port,
         user: user.map(str::to_owned),
         pass: pass.map(str::to_owned),
+        ..Proxy::default()
     };
     Some(match (user, pass) {
         (Some(user), pass) if !user.is_empty() => make(Some(user), pass.filter(|p| !p.is_empty())),
@@ -304,6 +317,7 @@ mod tests {
             port,
             user: user.map(str::to_owned),
             pass: pass.map(str::to_owned),
+            ..Proxy::default()
         }
     }
 
@@ -314,6 +328,14 @@ mod tests {
         assert_eq!(parse("https://h:443/").unwrap(), proxy("h", 443, None, None));
         assert_eq!(parse("user:pass@1.2.3.4:8080").unwrap(), proxy("1.2.3.4", 8080, Some("user"), Some("pass")));
         assert_eq!(parse("https://u:p@h:443").unwrap(), proxy("h", 443, Some("u"), Some("p")));
+        assert_eq!(
+            parse("socks5://u:p@h:1080").unwrap(),
+            Proxy { protocol: ProxyProtocol::Socks5, ..proxy("h", 1080, Some("u"), Some("p")) }
+        );
+        assert_eq!(
+            parse("socks5h://h:1080").unwrap(),
+            Proxy { protocol: ProxyProtocol::Socks5, ..proxy("h", 1080, None, None) }
+        );
         assert_eq!(parse("1.2.3.4:8080:user:pass").unwrap(), proxy("1.2.3.4", 8080, Some("user"), Some("pass")));
         assert_eq!(parse("user:pass:1.2.3.4:8080").unwrap(), proxy("1.2.3.4", 8080, Some("user"), Some("pass")));
         assert_eq!(parse("1.2.3.4 8080").unwrap(), proxy("1.2.3.4", 8080, None, None));
@@ -328,7 +350,7 @@ mod tests {
     #[test]
     fn reports_errors_like_the_original() {
         assert_eq!(parse("   ").unwrap_err(), "пустая строка");
-        assert_eq!(parse("socks5://h:1080").unwrap_err(), "SOCKS-прокси не поддерживается, нужен HTTP(S)-прокси");
+        assert_eq!(parse("socks4://h:1080").unwrap_err(), "SOCKS4 не поддерживается, нужен SOCKS5 или HTTP(S)-прокси");
         assert_eq!(parse("ftp://h:21").unwrap_err(), "непонятный тип прокси «ftp»");
         assert_eq!(parse("http:///").unwrap_err(), "в строке нет адреса");
         assert_eq!(parse("host:port").unwrap_err(), "«port» не похоже на порт (нужно число 1–65535)");
@@ -355,5 +377,7 @@ mod tests {
         let ipv6 = proxy("2001:db8::1", 8080, Some("u"), Some("p"));
         assert_eq!(url(&ipv6), "http://u:p@[2001:db8::1]:8080");
         assert_eq!(url(&proxy("2001:db8::1", 8080, None, None)), "http://[2001:db8::1]:8080");
+        let socks = Proxy { protocol: ProxyProtocol::Socks5, ..proxy("h", 1080, Some("u"), Some("p")) };
+        assert_eq!(url(&socks), "socks5h://u:p@h:1080");
     }
 }

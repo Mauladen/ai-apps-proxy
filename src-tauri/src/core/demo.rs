@@ -1,8 +1,11 @@
 //! Образцы состояния для проверки внешнего вида окна без обращения к системе.
-//! Включаются переменной `AI_APPS_PROXY_DEMO=<вид>`: form, view, ok, warn, legacy, tools, toast, dialog, diagnostics.
+//! Включаются переменной `AI_APPS_PROXY_DEMO=<вид>`: form, view, ok, warn, legacy, tools, toast, dialog, diagnostics, settings.
 //! В демо-режиме окно ничего не меняет в системе.
 
-use crate::model::{AppInfo, AppState, Check, LegacyProxy, Link, Proxy, Report, ServiceInfo, ToolInfo, Verdict};
+use crate::model::{
+    AppInfo, AppState, Check, LegacyProxy, Link, Proxy, ProxyProfile, ProxyProtocol, Report, ServiceInfo,
+    ToolInfo, Verdict,
+};
 
 pub fn enabled() -> bool {
     std::env::var("AI_APPS_PROXY_DEMO").is_ok()
@@ -45,17 +48,59 @@ pub fn report() -> Report {
     report_for(&scenario())
 }
 
+fn plain(host: &str, port: u16) -> Proxy {
+    Proxy {
+        host: host.into(),
+        port,
+        ..Proxy::default()
+    }
+}
+
 pub fn state_for(name: &str) -> AppState {
-    let proxy = if name == "form" || name == "legacy" {
-        None
+    let active_proxy = if name == "settings" {
+        Proxy {
+            protocol: ProxyProtocol::Socks5,
+            ..plain("us-west.proxy.ai", 8443)
+        }
     } else {
-        Some(Proxy {
-            host: "proxy.example.com".into(),
-            port: 8000,
-            user: None,
-            pass: None,
-        })
+        plain("proxy.example.com", 8000)
     };
+    let proxy = (name != "form" && name != "legacy").then(|| active_proxy.clone());
+    let profiles = if name == "settings" {
+        vec![
+            ProxyProfile {
+                id: "us-west".into(),
+                proxy: active_proxy,
+                country: Some("US".into()),
+                latency_ms: Some(42),
+            },
+            ProxyProfile {
+                id: "eu-central".into(),
+                proxy: plain("eu-central.proxy.ai", 1080),
+                country: Some("DE".into()),
+                latency_ms: Some(68),
+            },
+            ProxyProfile {
+                id: "jp-tokyo".into(),
+                proxy: Proxy {
+                    protocol: ProxyProtocol::Socks5,
+                    ..plain("jp-tokyo.proxy.ai", 8443)
+                },
+                country: Some("JP".into()),
+                latency_ms: Some(115),
+            },
+        ]
+    } else if let Some(proxy) = proxy.clone() {
+        vec![ProxyProfile {
+            id: "default".into(),
+            proxy,
+            country: Some("US".into()),
+            latency_ms: Some(42),
+        }]
+    } else {
+        Vec::new()
+    };
+    let active_profile_id = profiles.first().map(|profile| profile.id.clone());
     let routed = name != "form" && name != "legacy";
     AppState {
         proxy,
@@ -102,6 +147,8 @@ pub fn state_for(name: &str) -> AppState {
             detail: (name == "diagnostics").then(|| "~/.ai-apps-proxy-agy/bin/agy".to_owned()),
         },
         autostart: name == "ok",
+        profiles,
+        active_profile_id,
     }
 }
 
@@ -121,6 +168,7 @@ pub fn report_for(name: &str) -> Report {
             claude_ai: note("claude.ai не обслуживает страну этого IP".into()),
             openai: note("OpenAI не обслуживает страну этого IP".into()),
             google: note(format!("Google не обслуживает Antigravity в стране {country}")),
+            latency_ms: Some(42),
         }
     };
     if name == "warn" || name == "diagnostics" {
@@ -135,5 +183,6 @@ pub fn report_for(name: &str) -> Report {
         claude_ai: Check::ok(200),
         openai: Check::ok(200),
         google: Check::ok(400),
+        latency_ms: Some(42),
     }
 }

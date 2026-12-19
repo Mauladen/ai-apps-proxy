@@ -5,6 +5,9 @@ import type {
   AppInfo,
   AppState,
   Proxy,
+  ProxyDraft,
+  ProxyProfile,
+  ProxyProtocol,
   Report,
   ServiceInfo,
   ToolInfo,
@@ -18,6 +21,7 @@ export const BUSY_ADOPT = "adopt";
 export const BUSY_AUTOSTART = "autostart";
 export const BUSY_SERVICE = "refresh-service";
 export const BUSY_DIAGNOSTICS = "copy-diagnostics";
+export const BUSY_PROFILE = "save-profile";
 export const REFRESH_EVERY_MS = 4000;
 export const TOAST_MS = 4000;
 export const OPEN_BUSY_MS = 1500;
@@ -57,13 +61,24 @@ export type Action =
   | { kind: "toolSet"; id: string; on: boolean }
   | { kind: "setAutostart"; on: boolean }
   | { kind: "refreshService" }
-  | { kind: "copyDiagnostics"; report: Report | null };
+  | { kind: "copyDiagnostics"; report: Report | null }
+  | { kind: "selectProfile"; id: string }
+  | { kind: "deleteProfile"; id: string }
+  | { kind: "saveProfile"; draft: ProxyDraft }
+  | { kind: "testProxy"; draft: ProxyDraft; seq: number };
 
 export type Confirm = {
   text: string;
   ok: string;
   then: Action | null;
   busy: string | null;
+};
+
+export type DraftTest = {
+  checking: boolean;
+  report: Report | null;
+  error: string;
+  seq: number;
 };
 
 export type Model = {
@@ -82,6 +97,9 @@ export type Model = {
   stateSeq: number;
   /** Из demo_overlay(): читается один раз при старте. */
   overlay: "toast" | "dialog" | null;
+  view: "home" | "settings";
+  draft: ProxyDraft | null;
+  draftTest: DraftTest;
 };
 
 export type Msg =
@@ -96,6 +114,9 @@ export type Msg =
   | { kind: "toolEnabled" }
   | { kind: "saved" }
   | { kind: "parseError"; text: string }
+  | { kind: "profileSaved" }
+  | { kind: "draftReport"; report: Report; seq: number }
+  | { kind: "draftError"; text: string; seq?: number }
   // намерения пользователя
   | { kind: "input"; text: string }
   | { kind: "submit"; viaEnter: boolean }
@@ -113,7 +134,22 @@ export type Msg =
   | { kind: "toastExpired"; seq: number }
   | { kind: "tick" }
   | { kind: "start" }
-  | { kind: "overlay"; value: Model["overlay"] };
+  | { kind: "overlay"; value: Model["overlay"] }
+  | { kind: "openSettings" }
+  | { kind: "closeSettings" }
+  | { kind: "addProfile" }
+  | { kind: "profileClicked"; id: string }
+  | { kind: "draftChange"; patch: Partial<ProxyDraft> }
+  | { kind: "testDraft" }
+  | { kind: "saveDraft" }
+  | { kind: "profileDeleteClicked"; id: string };
+
+const emptyDraftTest = (): DraftTest => ({
+  checking: false,
+  report: null,
+  error: "",
+  seq: 0,
+});
 
 export function initialModel(): Model {
   return {
@@ -131,7 +167,93 @@ export function initialModel(): Model {
     checkSeq: 0,
     stateSeq: 0,
     overlay: null,
+    view: "home",
+    draft: null,
+    draftTest: emptyDraftTest(),
   };
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function emptyDraft(): ProxyDraft {
+  return {
+    id: null,
+    protocol: "http",
+    host: "",
+    port: 0,
+    user: null,
+    pass: null,
+    keep_password: false,
+  };
+}
+
+export function draftFromProfile(profile: ProxyProfile): ProxyDraft {
+  return {
+    id: profile.id,
+    protocol: profile.proxy.protocol,
+    host: profile.proxy.host,
+    port: profile.proxy.port,
+    user: profile.proxy.user ?? null,
+    pass: null,
+    keep_password: profile.proxy.has_password ?? false,
+  };
+}
+
+/** Локальная проверка формы до вызова бэкенда. */
+export function draftError(draft: ProxyDraft): string | null {
+  const host = draft.host.trim();
+  if (!host) return "Укажите хост";
+  if (/[\s@/]/.test(host)) return `«${host}» не похоже на адрес прокси`;
+  if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
+    return `«${draft.port}» не похоже на порт (нужно число 1–65535)`;
+  }
+  if (!draft.user && draft.pass) return "Есть пароль, но нет логина";
+  return null;
+}
+
+/** Разбирает вставленный в поле «Хост» адрес вида `socks5://user:pass@host:1080`. */
+export function parseDraftPaste(text: string): Partial<ProxyDraft> | null {
+  const trimmed = text.trim();
+  const match = /^([a-z0-9]+):\/\//i.exec(trimmed);
+  if (!match) return null;
+  const scheme = match[1].toLowerCase();
+  let protocol: ProxyProtocol;
+  if (scheme === "http" || scheme === "https") protocol = "http";
+  else if (scheme === "socks5" || scheme === "socks5h") protocol = "socks5";
+  else return null;
+  let rest = trimmed.slice(match[0].length).split("/")[0];
+  let user: string | null = null;
+  let pass: string | null = null;
+  const at = rest.lastIndexOf("@");
+  if (at >= 0) {
+    const creds = rest.slice(0, at);
+    rest = rest.slice(at + 1);
+    const colon = creds.indexOf(":");
+    if (colon >= 0) {
+      user = creds.slice(0, colon) || null;
+      pass = creds.slice(colon + 1) || null;
+    } else {
+      user = creds || null;
+    }
+  }
+  let host: string;
+  let portText: string;
+  if (rest.startsWith("[")) {
+    const end = rest.indexOf("]");
+    if (end < 0) return null;
+    host = rest.slice(1, end);
+    portText = rest.slice(end + 1).replace(/^:/, "");
+  } else {
+    const colon = rest.lastIndexOf(":");
+    if (colon < 0) return null;
+    host = rest.slice(0, colon);
+    portText = rest.slice(colon + 1);
+  }
+  const port = Number(portText);
+  if (!host || !/^[0-9]+$/.test(portText) || port < 1 || port > 65535) {
+    return null;
+  }
+  return { protocol, host, port, user, pass, keep_password: false };
 }
 
 const busy = (m: Model, id: string, on: boolean): Model => {
@@ -182,6 +304,22 @@ export function reduce(m: Model, msg: Msg): [Model, Action[]] {
         next = {
           ...next,
           confirm: { text: T.vpnConfirm, ok: T.enable, then: null, busy: null },
+        };
+      }
+      const draftId = next.draft?.id;
+      if (
+        next.view === "settings" &&
+        draftId &&
+        !msg.state.profiles.some((profile) => profile.id === draftId)
+      ) {
+        const active =
+          msg.state.profiles.find(
+            (profile) => profile.id === msg.state.active_profile_id,
+          ) ?? msg.state.profiles[0];
+        next = {
+          ...next,
+          draft: active ? draftFromProfile(active) : emptyDraft(),
+          draftTest: { ...emptyDraftTest(), seq: next.draftTest.seq + 1 },
         };
       }
       if (first && msg.state.proxy && !m.checking) return checking(next);
@@ -333,6 +471,155 @@ export function reduce(m: Model, msg: Msg): [Model, Action[]] {
       return refreshing(m);
     case "overlay":
       return [{ ...m, overlay: msg.value }, []];
+    case "openSettings":
+      return [
+        {
+          ...m,
+          view: "settings",
+          draft: (() => {
+            const active =
+              m.state?.profiles.find(
+                (profile) => profile.id === m.state?.active_profile_id,
+              ) ?? m.state?.profiles[0];
+            return active ? draftFromProfile(active) : emptyDraft();
+          })(),
+          draftTest: { ...emptyDraftTest(), seq: m.draftTest.seq + 1 },
+        },
+        [],
+      ];
+    case "closeSettings":
+      if (m.view === "home") return [m, []];
+      return [
+        {
+          ...m,
+          view: "home",
+          draft: null,
+          draftTest: { ...emptyDraftTest(), seq: m.draftTest.seq + 1 },
+        },
+        [],
+      ];
+    case "addProfile":
+      return [
+        {
+          ...m,
+          draft: emptyDraft(),
+          draftTest: { ...emptyDraftTest(), seq: m.draftTest.seq + 1 },
+        },
+        [],
+      ];
+    case "profileClicked": {
+      if (m.busy.has(BUSY_PROFILE)) return [m, []];
+      const profile = m.state?.profiles.find(
+        (profile) => profile.id === msg.id,
+      );
+      if (!profile) return [m, []];
+      return [
+        {
+          ...busy(m, BUSY_PROFILE, true),
+          draft: draftFromProfile(profile),
+          draftTest: { ...emptyDraftTest(), seq: m.draftTest.seq + 1 },
+        },
+        [{ kind: "selectProfile", id: msg.id }],
+      ];
+    }
+    case "draftChange": {
+      if (!m.draft || m.busy.has(BUSY_PROFILE)) return [m, []];
+      return [
+        {
+          ...m,
+          draft: { ...m.draft, ...msg.patch },
+          draftTest: { ...emptyDraftTest(), seq: m.draftTest.seq + 1 },
+        },
+        [],
+      ];
+    }
+    case "testDraft": {
+      if (!m.draft || m.draftTest.checking || m.busy.has(BUSY_PROFILE)) {
+        return [m, []];
+      }
+      const seq = m.draftTest.seq + 1;
+      const invalid = draftError(m.draft);
+      if (invalid) {
+        return [
+          {
+            ...m,
+            draftTest: { checking: false, report: null, error: invalid, seq },
+          },
+          [],
+        ];
+      }
+      return [
+        {
+          ...m,
+          draftTest: { checking: true, report: null, error: "", seq },
+        },
+        [{ kind: "testProxy", draft: m.draft, seq }],
+      ];
+    }
+    case "saveDraft": {
+      if (!m.draft || m.busy.has(BUSY_PROFILE)) return [m, []];
+      const invalid = draftError(m.draft);
+      if (invalid) {
+        return [
+          {
+            ...m,
+            draftTest: {
+              ...m.draftTest,
+              checking: false,
+              report: null,
+              error: invalid,
+            },
+          },
+          [],
+        ];
+      }
+      return [
+        busy(m, BUSY_PROFILE, true),
+        [{ kind: "saveProfile", draft: m.draft }],
+      ];
+    }
+    case "profileDeleteClicked": {
+      if (m.busy.has(BUSY_PROFILE)) return [m, []];
+      return [
+        busy(m, BUSY_PROFILE, true),
+        [{ kind: "deleteProfile", id: msg.id }],
+      ];
+    }
+    case "profileSaved":
+      return checking({
+        ...busy(m, BUSY_PROFILE, false),
+        view: "home",
+        draft: null,
+        draftTest: { ...emptyDraftTest(), seq: m.draftTest.seq + 1 },
+      });
+    case "draftReport":
+      if (msg.seq < m.draftTest.seq) return [m, []];
+      return [
+        {
+          ...m,
+          draftTest: {
+            checking: false,
+            report: msg.report,
+            error: "",
+            seq: m.draftTest.seq,
+          },
+        },
+        [],
+      ];
+    case "draftError":
+      if (msg.seq !== undefined && msg.seq < m.draftTest.seq) return [m, []];
+      return [
+        {
+          ...m,
+          draftTest: {
+            ...m.draftTest,
+            checking: false,
+            report: null,
+            error: capitalize(msg.text),
+          },
+        },
+        [],
+      ];
   }
 }
 
@@ -447,6 +734,52 @@ export async function runAction(action: Action, api: Api): Promise<Msg[]> {
         ];
       } catch (e) {
         return failed(e, BUSY_DIAGNOSTICS);
+      }
+    case "selectProfile":
+      try {
+        await api.selectProfile(action.id);
+        return [
+          { kind: "done", id: BUSY_PROFILE },
+          await readState(),
+          { kind: "check" },
+        ];
+      } catch (e) {
+        return failed(e, BUSY_PROFILE);
+      }
+    case "deleteProfile":
+      try {
+        await api.deleteProfile(action.id);
+        const state = await api.getState();
+        const msgs: Msg[] = [
+          { kind: "done", id: BUSY_PROFILE },
+          { kind: "state", state },
+        ];
+        if (state.proxy) msgs.push({ kind: "check" });
+        return msgs;
+      } catch (e) {
+        return failed(e, BUSY_PROFILE);
+      }
+    case "testProxy":
+      try {
+        return [
+          {
+            kind: "draftReport",
+            report: await api.testProxy(action.draft),
+            seq: action.seq,
+          },
+        ];
+      } catch (e) {
+        return [{ kind: "draftError", text: String(e), seq: action.seq }];
+      }
+    case "saveProfile":
+      try {
+        await api.saveProfile(action.draft);
+        return [{ kind: "profileSaved" }, await readState()];
+      } catch (e) {
+        return [
+          { kind: "draftError", text: String(e) },
+          { kind: "done", id: BUSY_PROFILE },
+        ];
       }
   }
 }

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::model::Proxy;
+use crate::model::{Proxy, ProxyProtocol};
 
 use super::{apps, config, proxy, service};
 
@@ -230,6 +230,145 @@ pub fn connect_with_timeout(host: &str, port: u16, timeout: Duration) -> std::io
     Err(last)
 }
 
+/// Почему не удалось установить соединение через SOCKS5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocksErrorKind {
+    Auth,
+    Refused,
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocksError {
+    pub kind: SocksErrorKind,
+    pub note: String,
+}
+
+impl SocksError {
+    fn auth(note: impl Into<String>) -> Self {
+        Self { kind: SocksErrorKind::Auth, note: note.into() }
+    }
+
+    fn refused(note: impl Into<String>) -> Self {
+        Self { kind: SocksErrorKind::Refused, note: note.into() }
+    }
+
+    fn unreachable(note: impl Into<String>) -> Self {
+        Self { kind: SocksErrorKind::Unreachable, note: note.into() }
+    }
+}
+
+fn socks_read(stream: &mut TcpStream, buf: &mut [u8]) -> Result<(), SocksError> {
+    stream.read_exact(buf).map_err(|err| match err.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => SocksError::unreachable("Прокси не ответил"),
+        _ => SocksError::unreachable("Прокси закрыл соединение"),
+    })
+}
+
+/// SOCKS5 (RFC 1928) с авторизацией логином и паролем (RFC 1929).
+/// Имя цели передаётся прокси как домен — DNS решает сервер прокси.
+pub fn socks5_connect(saved: &Proxy, host: &str, port: u16, timeout: Duration) -> Result<TcpStream, SocksError> {
+    let mut stream = connect_with_timeout(&saved.host, saved.port, timeout).map_err(|err| {
+        SocksError::unreachable(format!("Нет связи с прокси {}:{} — {err}", saved.host, saved.port))
+    })?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let user = saved.user.as_deref().unwrap_or("");
+    let pass = saved.pass.as_deref().unwrap_or("");
+
+    let mut greeting = vec![0x05];
+    if user.is_empty() {
+        greeting.extend_from_slice(&[0x01, 0x00]);
+    } else {
+        greeting.extend_from_slice(&[0x02, 0x00, 0x02]);
+    }
+    stream.write_all(&greeting).map_err(|_| SocksError::unreachable("Прокси закрыл соединение"))?;
+    let mut choice = [0u8; 2];
+    socks_read(&mut stream, &mut choice)?;
+    if choice[0] != 0x05 {
+        return Err(SocksError::unreachable("Неожиданный ответ SOCKS-прокси"));
+    }
+    match choice[1] {
+        0x00 => {}
+        0x02 => {
+            if user.is_empty() {
+                return Err(SocksError::auth("SOCKS-прокси требует логин и пароль"));
+            }
+            if user.len() > 255 || pass.len() > 255 {
+                return Err(SocksError::auth("Слишком длинный логин или пароль для SOCKS5"));
+            }
+            let mut auth = vec![0x01, user.len() as u8];
+            auth.extend_from_slice(user.as_bytes());
+            auth.push(pass.len() as u8);
+            auth.extend_from_slice(pass.as_bytes());
+            stream.write_all(&auth).map_err(|_| SocksError::unreachable("Прокси закрыл соединение"))?;
+            let mut answer = [0u8; 2];
+            socks_read(&mut stream, &mut answer)?;
+            if answer[1] != 0x00 {
+                return Err(SocksError::auth("Прокси не принял логин или пароль"));
+            }
+        }
+        0xFF => return Err(SocksError::auth("SOCKS-прокси не принял способ авторизации")),
+        other => {
+            return Err(SocksError::unreachable(format!(
+                "SOCKS-прокси выбрал непонятный способ авторизации: {other}"
+            )));
+        }
+    }
+
+    let mut request = vec![0x05, 0x01, 0x00];
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        request.push(0x01);
+        request.extend_from_slice(&ip.octets());
+    } else if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        request.push(0x04);
+        request.extend_from_slice(&ip.octets());
+    } else {
+        let bytes = host.as_bytes();
+        if bytes.is_empty() || bytes.len() > 255 {
+            return Err(SocksError::unreachable(format!("«{host}» не похоже на адрес для SOCKS5")));
+        }
+        request.push(0x03);
+        request.push(bytes.len() as u8);
+        request.extend_from_slice(bytes);
+    }
+    request.extend_from_slice(&port.to_be_bytes());
+    stream.write_all(&request).map_err(|_| SocksError::unreachable("Прокси закрыл соединение"))?;
+
+    let mut head = [0u8; 4];
+    socks_read(&mut stream, &mut head)?;
+    if head[0] != 0x05 {
+        return Err(SocksError::unreachable("Неожиданный ответ SOCKS-прокси"));
+    }
+    if head[1] != 0x00 {
+        let reason = match head[1] {
+            0x01 => "общий сбой",
+            0x02 => "соединение запрещено",
+            0x03 => "сеть недоступна",
+            0x04 => "хост недоступен",
+            0x05 => "в соединении отказано",
+            0x06 => "истёк TTL",
+            0x07 => "команда не поддерживается",
+            0x08 => "тип адреса не поддерживается",
+            _ => "неизвестная ошибка",
+        };
+        return Err(SocksError::refused(format!("SOCKS-прокси отказал: {reason}")));
+    }
+    let skip = match head[3] {
+        0x01 => 4,
+        0x04 => 16,
+        0x03 => {
+            let mut len = [0u8; 1];
+            socks_read(&mut stream, &mut len)?;
+            len[0] as usize
+        }
+        _ => return Err(SocksError::unreachable("Неожиданный тип адреса в ответе SOCKS-прокси")),
+    };
+    let mut bound = vec![0u8; skip + 2];
+    socks_read(&mut stream, &mut bound)?;
+    Ok(stream)
+}
+
 /// Пересылает байты в обе стороны, пока одна из них не закроется или обе не затихнут.
 fn pipe(client: &mut TcpStream, remote: &mut TcpStream) {
     pipe_with_idle(client, remote, IDLE_TIMEOUT);
@@ -370,7 +509,14 @@ fn handle(mut client: TcpStream, log: &Log, settings: &Settings) {
         Target::Plain { method, host, port, path } => {
             let (line, header) = split_head(&head);
             match settings.routing.upstream_for(&host) {
-                Some(saved) => plain_via_proxy(&mut client, &saved, &host, port, &line, &header, &rest, log),
+                Some(saved) => {
+                    // Через SOCKS5 соединение идёт прямо к origin-серверу — нужна origin-form строка.
+                    let line = match saved.protocol {
+                        ProxyProtocol::Socks5 => format!("{method} {path} {version}"),
+                        ProxyProtocol::Http => line,
+                    };
+                    plain_via_proxy(&mut client, &saved, &host, port, &line, &header, &rest, log)
+                }
                 None => plain_direct(&mut client, &host, port, &method, &path, &version, &header, &rest),
             }
         }
@@ -387,38 +533,50 @@ fn handle(mut client: TcpStream, log: &Log, settings: &Settings) {
 
 /// `CONNECT` через вышестоящий прокси.
 fn tunnel_via_proxy(client: &mut TcpStream, saved: &Proxy, host: &str, port: u16, rest: &[u8], log: &Log) -> Outcome {
-    let mut upstream = match connect_with_timeout(&saved.host, saved.port, UPSTREAM_TIMEOUT) {
-        Ok(stream) => stream,
-        Err(err) => {
-            log(&format!("нет связи с прокси {}:{} — {err}", saved.host, saved.port));
-            return Outcome::BadGateway;
+    let (mut upstream, tail): (TcpStream, Vec<u8>) = match saved.protocol {
+        ProxyProtocol::Socks5 => match socks5_connect(saved, host, port, UPSTREAM_TIMEOUT) {
+            Ok(stream) => (stream, Vec::new()),
+            Err(err) => {
+                log(&format!("CONNECT {host}:{port} — {}", err.note));
+                return Outcome::BadGateway;
+            }
+        },
+        ProxyProtocol::Http => {
+            let mut upstream = match connect_with_timeout(&saved.host, saved.port, UPSTREAM_TIMEOUT) {
+                Ok(stream) => stream,
+                Err(err) => {
+                    log(&format!("нет связи с прокси {}:{} — {err}", saved.host, saved.port));
+                    return Outcome::BadGateway;
+                }
+            };
+            let _ = upstream.set_write_timeout(Some(UPSTREAM_TIMEOUT));
+
+            let mut request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
+            if let Some(header) = proxy::auth_header(saved) {
+                request.push_str("Proxy-Authorization: ");
+                request.push_str(&header);
+                request.push_str("\r\n");
+            }
+            request.push_str("Proxy-Connection: Keep-Alive\r\n\r\n");
+            if upstream.write_all(request.as_bytes()).is_err() {
+                return Outcome::BadGateway;
+            }
+
+            // Ответ вышестоящего ждём 20 с.
+            let _ = upstream.set_read_timeout(Some(UPSTREAM_TIMEOUT));
+            let Ok((answer, tail)) = read_head(&mut upstream, HEAD_LIMIT) else {
+                log(&format!("CONNECT {host}:{port} — прокси не ответил"));
+                return Outcome::BadGateway;
+            };
+            let line = first_line(&answer);
+            let code = line.split_whitespace().nth(1).unwrap_or("");
+            if code != "200" {
+                log(&format!("CONNECT {host}:{port} — прокси отказал: {line}"));
+                return Outcome::Refused(code.to_owned());
+            }
+            (upstream, tail)
         }
     };
-    let _ = upstream.set_write_timeout(Some(UPSTREAM_TIMEOUT));
-
-    let mut request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
-    if let Some(header) = proxy::auth_header(saved) {
-        request.push_str("Proxy-Authorization: ");
-        request.push_str(&header);
-        request.push_str("\r\n");
-    }
-    request.push_str("Proxy-Connection: Keep-Alive\r\n\r\n");
-    if upstream.write_all(request.as_bytes()).is_err() {
-        return Outcome::BadGateway;
-    }
-
-    // Ответ вышестоящего ждём 20 с.
-    let _ = upstream.set_read_timeout(Some(UPSTREAM_TIMEOUT));
-    let Ok((answer, tail)) = read_head(&mut upstream, HEAD_LIMIT) else {
-        log(&format!("CONNECT {host}:{port} — прокси не ответил"));
-        return Outcome::BadGateway;
-    };
-    let line = first_line(&answer);
-    let code = line.split_whitespace().nth(1).unwrap_or("");
-    if code != "200" {
-        log(&format!("CONNECT {host}:{port} — прокси отказал: {line}"));
-        return Outcome::Refused(code.to_owned());
-    }
     log(&format!("CONNECT {host}:{port}"));
     let ok = format!("HTTP/1.1 200 Connection Established\r\n{AGENT}\r\n\r\n");
     if client.write_all(ok.as_bytes()).is_err()
@@ -443,17 +601,26 @@ fn plain_via_proxy(
     rest: &[u8],
     log: &Log,
 ) -> Outcome {
-    let mut upstream = match connect_with_timeout(&saved.host, saved.port, UPSTREAM_TIMEOUT) {
-        Ok(stream) => stream,
-        Err(err) => {
-            log(&format!("нет связи с прокси {}:{} — {err}", saved.host, saved.port));
-            return Outcome::BadGateway;
-        }
+    let (mut upstream, via_http) = match saved.protocol {
+        ProxyProtocol::Socks5 => match socks5_connect(saved, host, port, UPSTREAM_TIMEOUT) {
+            Ok(stream) => (stream, false),
+            Err(err) => {
+                log(&format!("HTTP {host}:{port} — {}", err.note));
+                return Outcome::BadGateway;
+            }
+        },
+        ProxyProtocol::Http => match connect_with_timeout(&saved.host, saved.port, UPSTREAM_TIMEOUT) {
+            Ok(stream) => (stream, true),
+            Err(err) => {
+                log(&format!("нет связи с прокси {}:{} — {err}", saved.host, saved.port));
+                return Outcome::BadGateway;
+            }
+        },
     };
     let _ = upstream.set_write_timeout(Some(UPSTREAM_TIMEOUT));
     let mut request = format!("{line}\r\n");
     request.push_str(&String::from_utf8_lossy(&without_connection_headers(header)));
-    if let Some(header) = proxy::auth_header(saved) {
+    if via_http && let Some(header) = proxy::auth_header(saved) {
         request.push_str("Proxy-Authorization: ");
         request.push_str(&header);
         request.push_str("\r\n");
@@ -777,6 +944,8 @@ mod tests {
             port: 1,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         });
         assert!(upstream_for("api.openai.com", &config).is_none(), "программа не включена");
         config.routed = vec!["codex".into()];
@@ -839,6 +1008,9 @@ mod tests {
             proxy: upstream,
             routed: routed.iter().map(|id| (*id).to_owned()).collect(),
             service_port: None,
+
+            profiles: Vec::new(),
+            active_profile_id: None,
         };
         let routing = Arc::new(CompiledRouting::new(config));
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -878,6 +1050,8 @@ mod tests {
             port: 1,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         };
         let relay = start_relay(Some(upstream), &["codex"], "function FindProxyForURL() {}\n");
 
@@ -915,6 +1089,8 @@ mod tests {
             port: upstream_port,
             user: Some("user".into()),
             pass: Some("pass".into()),
+
+            ..Proxy::default()
         };
         let auth = proxy::auth_header(&upstream).unwrap();
         let relay = start_relay(Some(upstream), &["codex"], "");
@@ -955,6 +1131,8 @@ mod tests {
             port: upstream_port,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         };
         let relay = start_relay(Some(upstream), &["claude-desktop"], "");
         let answer = exchange(relay.port, b"CONNECT claude.ai:443 HTTP/1.1\r\nHost: claude.ai:443\r\n\r\n");
@@ -972,6 +1150,8 @@ mod tests {
             port: 1,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         };
         let (destination, seen) = echo_server("");
         let relay = start_relay(Some(upstream), &["codex"], "");
@@ -1011,6 +1191,8 @@ mod tests {
             port: upstream_port,
             user: None,
             pass: None,
+
+            ..Proxy::default()
         };
         let relay = start_relay(Some(upstream), &["codex"], "");
         let request = "GET http://openai.com:80/v1/models HTTP/1.1\r\nHost: openai.com\r\nConnection: keep-alive\r\n\r\n";
@@ -1020,6 +1202,174 @@ mod tests {
         assert!(seen.ends_with("Connection: close\r\n\r\n"), "{seen}");
         assert_eq!(answer, seen);
         assert!(relay.log.lock().unwrap().iter().any(|line| line == "HTTP openai.com:80"));
+    }
+
+    #[test]
+    fn socks5_connect_negotiates_no_auth_and_auth() {
+        // Сервер без авторизации: выбирает 0x00 и отвечает на CONNECT доменом.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut greeting = [0u8; 3];
+            stream.read_exact(&mut greeting).unwrap();
+            stream.write_all(&[0x05, 0x00]).unwrap();
+            let mut head = [0u8; 5];
+            stream.read_exact(&mut head).unwrap();
+            let len = head[4] as usize;
+            let mut rest = vec![0u8; len + 2];
+            stream.read_exact(&mut rest).unwrap();
+            let _ = tx.send((greeting.to_vec(), [&head[..], &rest[..]].concat()));
+            stream.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80]).unwrap();
+            let mut ping = [0u8; 4];
+            stream.read_exact(&mut ping).unwrap();
+            stream.write_all(b"PONG").unwrap();
+        });
+        let proxy = Proxy { host: "127.0.0.1".into(), port, ..Proxy::default() };
+        let mut stream = socks5_connect(&proxy, "api.openai.com", 443, Duration::from_secs(5)).unwrap();
+        let (greeting, request) = rx.recv().unwrap();
+        assert_eq!(greeting, vec![0x05, 0x01, 0x00]);
+        assert_eq!(&request[..4], &[0x05, 0x01, 0x00, 0x03]);
+        assert!(request.windows(14).any(|window| window == b"api.openai.com"));
+        assert_eq!(&request[request.len() - 2..], &443u16.to_be_bytes());
+        stream.write_all(b"PING").unwrap();
+        let mut pong = [0u8; 4];
+        stream.read_exact(&mut pong).unwrap();
+        assert_eq!(&pong, b"PONG");
+
+        // Сервер требует логин и пароль, но отклоняет их.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut greeting = [0u8; 4];
+            stream.read_exact(&mut greeting).unwrap();
+            stream.write_all(&[0x05, 0x02]).unwrap();
+            let mut auth = [0u8; 5];
+            stream.read_exact(&mut auth).unwrap();
+            stream.write_all(&[0x01, 0x01]).unwrap();
+        });
+        let proxy = Proxy {
+            host: "127.0.0.1".into(),
+            port,
+            user: Some("u".into()),
+            pass: Some("p".into()),
+            ..Proxy::default()
+        };
+        let err = socks5_connect(&proxy, "api.openai.com", 443, Duration::from_secs(5)).unwrap_err();
+        assert_eq!(err.kind, SocksErrorKind::Auth);
+    }
+
+    /// Подставной SOCKS5-прокси без авторизации: принимает CONNECT и соединяет с локальным origin.
+    fn socks5_server(origin_port: u16) -> (u16, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    let mut greeting = [0u8; 2];
+                    if stream.read_exact(&mut greeting).is_err() {
+                        return;
+                    }
+                    let mut methods = vec![0u8; greeting[1] as usize];
+                    if stream.read_exact(&mut methods).is_err() || stream.write_all(&[0x05, 0x00]).is_err() {
+                        return;
+                    }
+                    let mut head = [0u8; 4];
+                    if stream.read_exact(&mut head).is_err() {
+                        return;
+                    }
+                    let host = match head[3] {
+                        0x01 => {
+                            let mut ip = [0u8; 4];
+                            if stream.read_exact(&mut ip).is_err() {
+                                return;
+                            }
+                            format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
+                        }
+                        0x04 => {
+                            let mut ip = [0u8; 16];
+                            if stream.read_exact(&mut ip).is_err() {
+                                return;
+                            }
+                            "ipv6".to_owned()
+                        }
+                        0x03 => {
+                            let mut len = [0u8; 1];
+                            if stream.read_exact(&mut len).is_err() {
+                                return;
+                            }
+                            let mut name = vec![0u8; len[0] as usize];
+                            if stream.read_exact(&mut name).is_err() {
+                                return;
+                            }
+                            String::from_utf8_lossy(&name).into_owned()
+                        }
+                        _ => return,
+                    };
+                    let mut port_bytes = [0u8; 2];
+                    if stream.read_exact(&mut port_bytes).is_err() {
+                        return;
+                    }
+                    let target_port = u16::from_be_bytes(port_bytes);
+                    let _ = tx.send(format!("{host}:{target_port}"));
+                    let Ok(mut origin) = TcpStream::connect(("127.0.0.1", origin_port)) else {
+                        let _ = stream.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]);
+                        return;
+                    };
+                    if stream.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0]).is_err() {
+                        return;
+                    }
+                    let (Ok(mut client_read), Ok(mut origin_write)) = (stream.try_clone(), origin.try_clone()) else {
+                        return;
+                    };
+                    let forward = std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut client_read, &mut origin_write);
+                        let _ = origin_write.shutdown(std::net::Shutdown::Write);
+                    });
+                    let _ = std::io::copy(&mut origin, &mut stream);
+                    let _ = forward.join();
+                });
+            }
+        });
+        (port, rx)
+    }
+
+    #[test]
+    fn relay_tunnels_and_forwards_plain_through_socks5() {
+        let (origin_port, origin_seen) = echo_server("");
+        let (socks_port, socks_seen) = socks5_server(origin_port);
+        let upstream = Proxy {
+            host: "127.0.0.1".into(),
+            port: socks_port,
+            protocol: ProxyProtocol::Socks5,
+            ..Proxy::default()
+        };
+        let relay = start_relay(Some(upstream), &["codex"], "");
+
+        let answer = exchange(
+            relay.port,
+            b"CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\n\r\nPAYLOAD",
+        );
+        assert!(answer.starts_with("HTTP/1.1 200 Connection Established\r\nProxy-Agent: ai-apps-proxy\r\n\r\n"), "{answer}");
+        assert!(answer.ends_with("PAYLOAD"), "{answer}");
+        assert_eq!(socks_seen.recv_timeout(Duration::from_secs(5)).unwrap(), "api.openai.com:443");
+        assert_eq!(origin_seen.recv_timeout(Duration::from_secs(5)).unwrap(), "PAYLOAD");
+
+        // Обычный HTTP через SOCKS5 уходит origin-серверу в origin-form, без авторизации прокси.
+        let answer = exchange(
+            relay.port,
+            b"GET http://openai.com:80/v1/models HTTP/1.1\r\nHost: openai.com\r\n\r\n",
+        );
+        assert_eq!(socks_seen.recv_timeout(Duration::from_secs(5)).unwrap(), "openai.com:80");
+        let seen = origin_seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(seen.starts_with("GET /v1/models HTTP/1.1\r\nHost: openai.com\r\n"), "{seen}");
+        assert!(!seen.contains("Proxy-Authorization"), "{seen}");
+        assert_eq!(answer, seen);
     }
 
     #[test]
