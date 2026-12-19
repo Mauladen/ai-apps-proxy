@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AppsProxy",
+  "productName": "AIAppsProxy",
   "version": "0.0.2",
-  "identifier": "local.appsproxy",
+  "identifier": "local.ai-apps-proxy",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AppsProxy — Claude, Codex, Antigravity и Dictator через прокси",
+        "title": "AIAppsProxy — Claude, Codex, Antigravity и Dictator через прокси",
         "width": 448,
         "height": 960,
         "minWidth": 400,

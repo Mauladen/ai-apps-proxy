@@ -433,7 +433,7 @@ mod tests {
 
     #[test]
     fn icon_becomes_a_data_url() {
-        let file = std::env::temp_dir().join(format!("appsproxy-icon-{}.png", std::process::id()));
+        let file = std::env::temp_dir().join(format!("ai-apps-proxy-icon-{}.png", std::process::id()));
         std::fs::write(&file, [0, 0, 0]).unwrap();
         assert_eq!(icon_data_url(&file).as_deref(), Some("data:image/png;base64,AAAA"));
         std::fs::remove_file(&file).unwrap();

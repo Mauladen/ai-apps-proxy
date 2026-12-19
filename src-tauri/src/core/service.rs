@@ -17,7 +17,7 @@ use super::config::{self, APP_DIR_NAME};
 use super::syscmd;
 
 /// Метка LaunchAgent релея (своя, чтобы не мешать службам других программ).
-pub const AGENT_LABEL: &str = "local.appsproxy.relay";
+pub const AGENT_LABEL: &str = "local.ai-apps-proxy.relay";
 
 /// Ключ режима `relay-service`.
 pub const SERVICE_ARG: &str = "relay-service";
@@ -32,8 +32,8 @@ pub const PROXY_ENV: [&str; 4] = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "h
 /// Исключения для локальных адресов.
 pub const NO_PROXY: &str = "localhost,127.0.0.1,::1";
 
-const ENABLE_PROMPT: &str = "AppsProxy включает прокси для адресов Claude, ChatGPT и других программ.";
-const DISABLE_PROMPT: &str = "AppsProxy возвращает настройки прокси, как было до включения.";
+const ENABLE_PROMPT: &str = "AIAppsProxy включает прокси для адресов Claude, ChatGPT и других программ.";
+const DISABLE_PROMPT: &str = "AIAppsProxy возвращает настройки прокси, как было до включения.";
 
 pub fn agent_path() -> PathBuf {
     config::home_dir().join("Library/LaunchAgents").join(format!("{AGENT_LABEL}.plist"))
@@ -805,18 +805,18 @@ mod tests {
     #[test]
     fn plist_escapes_and_lists_program() {
         let text = agent_plist(Path::new("/Applications/A & B.app/proxy"), Path::new("/tmp/l.log"));
-        assert!(text.contains("<string>local.appsproxy.relay</string>"));
+        assert!(text.contains("<string>local.ai-apps-proxy.relay</string>"));
         assert!(text.contains("<string>/Applications/A &amp; B.app/proxy</string>"));
         assert!(text.contains("<string>relay-service</string>"));
     }
 
     #[test]
     fn agent_plist_program_path_parses() {
-        let dir = std::env::temp_dir().join(format!("appsproxy-agent-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-agent-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("agent.plist");
-        std::fs::write(&path, agent_plist(Path::new("/tmp/appsproxy"), Path::new("/tmp/log"))).unwrap();
-        assert_eq!(agent_executable_in(&path), Some(PathBuf::from("/tmp/appsproxy")));
+        std::fs::write(&path, agent_plist(Path::new("/tmp/ai-apps-proxy"), Path::new("/tmp/log"))).unwrap();
+        assert_eq!(agent_executable_in(&path), Some(PathBuf::from("/tmp/ai-apps-proxy")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

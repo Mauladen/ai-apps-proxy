@@ -1,10 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Знак из шапки окна: тёмная плитка и две стрелки, верхняя вправо, нижняя влево. -->
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#3E3E43"/>
-  <g fill="#FBFBFC">
-    <rect x="298" y="394" width="429" height="63"/>
-    <polygon points="746,426 640,320 640,532"/>
-    <rect x="298" y="566" width="429" height="63"/>
-    <polygon points="278,598 384,492 384,704"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#004AC6" />
+    </linearGradient>
+    <linearGradient id="inner-glow" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- macOS App Icon Squircle -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg-grad)" />
+  <rect x="26" y="26" width="460" height="460" rx="106" stroke="url(#inner-glow)" stroke-width="4" />
+
+  <!-- Top Proxy Route Arrow (Left -> Right) -->
+  <path
+    d="M116 196H246L280 162"
+    stroke="#FFFFFF"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M254 162H280V188"
+    stroke="#FFFFFF"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="380" cy="196" r="24" fill="#FFFFFF" />
+
+  <!-- Bottom Proxy Route Arrow (Right -> Left) -->
+  <path
+    d="M396 316H266L232 350"
+    stroke="#FFFFFF"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M258 350H232V324"
+    stroke="#FFFFFF"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="132" cy="316" r="24" fill="#FFFFFF" />
 </svg>

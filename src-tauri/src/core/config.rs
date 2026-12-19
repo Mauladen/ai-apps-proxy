@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::Proxy;
 
 /// Имя каталога приложения в «Application Support».
-pub const APP_DIR_NAME: &str = "AppsProxy";
+pub const APP_DIR_NAME: &str = "AIAppsProxy";
 
 /// Порт релея по умолчанию (оригинал: `apply_service` 0x10015f030, `main` 0x10029f4b8).
 pub const DEFAULT_PORT: u16 = 8907;
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn temp_paths_are_unique_and_mode_is_private() {
-        let dir = std::env::temp_dir().join(format!("appsproxy-config-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-config-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let first = temp_path(&dir.join("config.json"));
         let second = temp_path(&dir.join("config.json"));
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn write_private_keeps_a_symlink_and_its_target_mode() {
-        let dir = std::env::temp_dir().join(format!("appsproxy-config-link-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-config-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
         let target = dir.join("dotfiles/zshrc");

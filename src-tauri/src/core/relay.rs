@@ -33,7 +33,7 @@ const HEAD_LIMIT: usize = 65536;
 const CLI_PORT: u16 = 8899;
 const CLI_TRIES: u16 = 12;
 /// Имя программы в ответе клиенту (в оригинале — `velsproxy`).
-const AGENT: &str = "Proxy-Agent: appsproxy";
+const AGENT: &str = "Proxy-Agent: ai-apps-proxy";
 
 const BAD_REQUEST: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const BAD_GATEWAY: &str = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -831,7 +831,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("appsproxy-test-pac-{}-{index}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-test-pac-{}-{index}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let pac_path = dir.join("proxy.pac");
         std::fs::write(&pac_path, pac).unwrap();
@@ -924,7 +924,7 @@ mod tests {
             b"CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\n\r\nPAYLOAD",
         );
         // Клиенту — 200 с именем программы, затем байты от прокси.
-        assert!(answer.starts_with("HTTP/1.1 200 Connection Established\r\nProxy-Agent: appsproxy\r\n\r\n"), "{answer}");
+        assert!(answer.starts_with("HTTP/1.1 200 Connection Established\r\nProxy-Agent: ai-apps-proxy\r\n\r\n"), "{answer}");
         assert!(answer.ends_with("PAYLOAD"), "{answer}");
 
         // Вышестоящему ушло: CONNECT, Host, авторизация, Proxy-Connection — и хвост запроса.

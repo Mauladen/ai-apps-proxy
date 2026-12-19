@@ -952,10 +952,10 @@ describe("что видит окно", () => {
       "claude_ai",
     );
     expect(TOOLS.find((tool) => tool.id === "codex-cli")?.wrapper).toBe(
-      "~/.appsproxy-codex/bin/codex",
+      "~/.ai-apps-proxy-codex/bin/codex",
     );
     expect(TOOLS.find((tool) => tool.id === "antigravity-cli")?.wrapper).toBe(
-      "~/.appsproxy-agy/bin/agy",
+      "~/.ai-apps-proxy-agy/bin/agy",
     );
     const on = {
       configured: true,
@@ -980,7 +980,7 @@ describe("что видит окно", () => {
       toolProblem({
         configured: true,
         current: true,
-        detail: "~/.appsproxy-agy/bin/agy",
+        detail: "~/.ai-apps-proxy-agy/bin/agy",
       }),
     ).toBeNull();
     expect(

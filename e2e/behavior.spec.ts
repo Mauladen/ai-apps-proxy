@@ -97,7 +97,7 @@ test("путь обёртки CLI показывается и копируетс
   await open(page, "tools");
   const codex = page.locator(".tool-row", { hasText: "Codex CLI" });
   const path = codex.locator(".tool-path");
-  await expect(path).toHaveText("~/.appsproxy-codex/bin/codex");
+  await expect(path).toHaveText("~/.ai-apps-proxy-codex/bin/codex");
   await path.click();
   await expect(page.locator(".toast")).toContainText(/скопирован/);
 });

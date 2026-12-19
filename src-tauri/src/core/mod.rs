@@ -47,7 +47,7 @@ pub fn diagnostics_text(report: Option<&Report>) -> String {
         .unwrap_or_else(|| "null".to_owned());
     let log = service::log_tail("service", 100);
     format!(
-        "AppsProxy diagnostics\n\nstate:\n{state_json}\n\nreport:\n{report_json}\n\nservice.log (tail):\n{log}\n"
+        "AIAppsProxy diagnostics\n\nstate:\n{state_json}\n\nreport:\n{report_json}\n\nservice.log (tail):\n{log}\n"
     )
 }
 
@@ -196,7 +196,7 @@ pub fn tool_set(id: &str, on: bool) -> Result<(), String> {
     }
 }
 
-/// Автозапуск приложения при входе в систему (`local.appsproxy.app`).
+/// Автозапуск приложения при входе в систему (`local.ai-apps-proxy.app`).
 pub fn set_autostart(on: bool) -> Result<(), String> {
     if demo::enabled() {
         return Ok(());
@@ -206,7 +206,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         .map_err(|err| format!("не удалось определить путь приложения: {err}"))?;
     if on && exe.to_string_lossy().contains("/target/debug/") {
         eprintln!(
-            "AppsProxy: автозапуск указывает на отладочную сборку {} — после очистки её нужно включить заново.",
+            "AIAppsProxy: автозапуск указывает на отладочную сборку {} — после очистки её нужно включить заново.",
             exe.display()
         );
     }

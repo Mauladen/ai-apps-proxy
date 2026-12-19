@@ -24,20 +24,20 @@ pub const CODEX_CLI: &str = "codex-cli";
 pub const ANTIGRAVITY_CLI: &str = "antigravity-cli";
 
 /// Каталог обёртки Codex CLI (в домашнем каталоге).
-const CODEX_DIR: &str = ".appsproxy-codex";
+const CODEX_DIR: &str = ".ai-apps-proxy-codex";
 /// Резервные копии файлов оболочки перед правкой.
-const CODEX_BACKUPS: &str = ".appsproxy-codex-backups";
+const CODEX_BACKUPS: &str = ".ai-apps-proxy-codex-backups";
 /// Границы блока Codex CLI, который добавляется в файлы оболочки.
-const CODEX_MARK_START: &str = "# >>> appsproxy codex >>>";
-const CODEX_MARK_END: &str = "# <<< appsproxy codex <<<";
+const CODEX_MARK_START: &str = "# >>> ai-apps-proxy codex >>>";
+const CODEX_MARK_END: &str = "# <<< ai-apps-proxy codex <<<";
 
 /// Каталог обёртки Antigravity CLI (в домашнем каталоге).
-const AGY_DIR: &str = ".appsproxy-agy";
+const AGY_DIR: &str = ".ai-apps-proxy-agy";
 /// Резервные копии файлов оболочки перед правкой.
-const AGY_BACKUPS: &str = ".appsproxy-agy-backups";
+const AGY_BACKUPS: &str = ".ai-apps-proxy-agy-backups";
 /// Границы блока Antigravity CLI, который добавляется в файлы оболочки.
-const AGY_MARK_START: &str = "# >>> appsproxy agy >>>";
-const AGY_MARK_END: &str = "# <<< appsproxy agy <<<";
+const AGY_MARK_START: &str = "# >>> ai-apps-proxy agy >>>";
+const AGY_MARK_END: &str = "# <<< ai-apps-proxy agy <<<";
 
 /// Права обёртки.
 const WRAPPER_MODE: u32 = 0o755;
@@ -372,7 +372,7 @@ fn wrapper_script(spec: &WrapperSpec) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let script = r#"#!/bin/sh
-# AppsProxy: запуск @BIN@ через сохранённый прокси.
+# AIAppsProxy: запуск @BIN@ через сохранённый прокси.
 # Читает настройки из своего каталога и передаёт все аргументы настоящему @BIN@.
 
 dir="$HOME/@DIR@"
@@ -425,23 +425,23 @@ exec env \
 /// Если каталог уже попал в хвост PATH (например, через ~/.zshenv до ~/.zshrc),
 /// переносит его в начало без дублирования.
 fn path_sh(spec: &WrapperSpec) -> String {
-    let body = r#"# AppsProxy: каталог обёртки @BIN@ идёт в PATH первым.
+    let body = r#"# AIAppsProxy: каталог обёртки @BIN@ идёт в PATH первым.
 case "${PATH:-}:" in
   "$HOME/@DIR@/bin:"*) ;;
   *)
-    _appsproxy_bin="$HOME/@DIR@/bin"
-    _appsproxy_new="$_appsproxy_bin"
-    _appsproxy_rest="${PATH:-}:"
-    while [ -n "$_appsproxy_rest" ]; do
-      _appsproxy_p="${_appsproxy_rest%%:*}"
-      _appsproxy_rest="${_appsproxy_rest#*:}"
-      if [ -n "$_appsproxy_p" ] && [ "$_appsproxy_p" != "$_appsproxy_bin" ]; then
-        _appsproxy_new="${_appsproxy_new}:${_appsproxy_p}"
+    _ai_apps_proxy_bin="$HOME/@DIR@/bin"
+    _ai_apps_proxy_new="$_ai_apps_proxy_bin"
+    _ai_apps_proxy_rest="${PATH:-}:"
+    while [ -n "$_ai_apps_proxy_rest" ]; do
+      _ai_apps_proxy_p="${_ai_apps_proxy_rest%%:*}"
+      _ai_apps_proxy_rest="${_ai_apps_proxy_rest#*:}"
+      if [ -n "$_ai_apps_proxy_p" ] && [ "$_ai_apps_proxy_p" != "$_ai_apps_proxy_bin" ]; then
+        _ai_apps_proxy_new="${_ai_apps_proxy_new}:${_ai_apps_proxy_p}"
       fi
     done
-    PATH="$_appsproxy_new"
+    PATH="$_ai_apps_proxy_new"
     export PATH
-    unset _appsproxy_bin _appsproxy_new _appsproxy_rest _appsproxy_p
+    unset _ai_apps_proxy_bin _ai_apps_proxy_new _ai_apps_proxy_rest _ai_apps_proxy_p
     ;;
 esac
 "#;
@@ -450,20 +450,20 @@ esac
 
 fn fish_conf_path_in(spec: &WrapperSpec, home: &Path) -> PathBuf {
     home.join(".config/fish/conf.d")
-        .join(format!("appsproxy-{}.fish", spec.binary))
+        .join(format!("ai-apps-proxy-{}.fish", spec.binary))
 }
 
 fn fish_script(spec: &WrapperSpec) -> String {
-    let body = r#"# AppsProxy: каталог обёртки @BIN@ идёт в PATH первым.
-set -l _appsproxy_bin "$HOME/@DIR@/bin"
-if test (count $PATH) -eq 0; or test "$PATH[1]" != "$_appsproxy_bin"
-    set -l _appsproxy_rest
+    let body = r#"# AIAppsProxy: каталог обёртки @BIN@ идёт в PATH первым.
+set -l _ai_apps_proxy_bin "$HOME/@DIR@/bin"
+if test (count $PATH) -eq 0; or test "$PATH[1]" != "$_ai_apps_proxy_bin"
+    set -l _ai_apps_proxy_rest
     for p in $PATH
-        if test "$p" != "$_appsproxy_bin"
-            set -a _appsproxy_rest "$p"
+        if test "$p" != "$_ai_apps_proxy_bin"
+            set -a _ai_apps_proxy_rest "$p"
         end
     end
-    set -gx PATH "$_appsproxy_bin" $_appsproxy_rest
+    set -gx PATH "$_ai_apps_proxy_bin" $_ai_apps_proxy_rest
 end
 "#;
     body.replace("@BIN@", spec.binary).replace("@DIR@", spec.dir)
@@ -716,7 +716,7 @@ mod tests {
     fn temp_home(tag: &str) -> PathBuf {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let home = std::env::temp_dir().join(format!("appsproxy-tools-test-{}-{index}-{tag}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("ai-apps-proxy-tools-test-{}-{index}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         home
@@ -801,7 +801,7 @@ mod tests {
         codex_cli_enable_in(&home, &saved()).unwrap();
 
         let dir = wrapper_dir_in(&CODEX_WRAPPER, &home);
-        assert_eq!(dir, home.join(".appsproxy-codex"));
+        assert_eq!(dir, home.join(".ai-apps-proxy-codex"));
         let env_path = wrapper_env_path_in(&CODEX_WRAPPER, &home);
         assert_eq!(
             std::fs::read_to_string(&env_path).unwrap(),
@@ -810,7 +810,7 @@ mod tests {
         let block = profile_block(&CODEX_WRAPPER);
         assert_eq!(
             block,
-            "# >>> appsproxy codex >>>\n[ -f \"$HOME/.appsproxy-codex/path.sh\" ] && . \"$HOME/.appsproxy-codex/path.sh\"\n# <<< appsproxy codex <<<\n"
+            "# >>> ai-apps-proxy codex >>>\n[ -f \"$HOME/.ai-apps-proxy-codex/path.sh\" ] && . \"$HOME/.ai-apps-proxy-codex/path.sh\"\n# <<< ai-apps-proxy codex <<<\n"
         );
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), format!("export A=1\n{block}"));
         assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap(), format!("export B=2\n{block}"));
@@ -859,7 +859,7 @@ mod tests {
         antigravity_cli_enable_in(&home, &saved()).unwrap();
 
         let dir = wrapper_dir_in(&AGY_WRAPPER, &home);
-        assert_eq!(dir, home.join(".appsproxy-agy"));
+        assert_eq!(dir, home.join(".ai-apps-proxy-agy"));
         let env_path = wrapper_env_path_in(&AGY_WRAPPER, &home);
         assert_eq!(
             std::fs::read_to_string(&env_path).unwrap(),
@@ -868,7 +868,7 @@ mod tests {
         let block = profile_block(&AGY_WRAPPER);
         assert_eq!(
             block,
-            "# >>> appsproxy agy >>>\n[ -f \"$HOME/.appsproxy-agy/path.sh\" ] && . \"$HOME/.appsproxy-agy/path.sh\"\n# <<< appsproxy agy <<<\n"
+            "# >>> ai-apps-proxy agy >>>\n[ -f \"$HOME/.ai-apps-proxy-agy/path.sh\" ] && . \"$HOME/.ai-apps-proxy-agy/path.sh\"\n# <<< ai-apps-proxy agy <<<\n"
         );
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), format!("export A=1\n{block}"));
         assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap(), format!("export B=2\n{block}"));
@@ -894,7 +894,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), format!("export A=1\n{block}"));
         let state = antigravity_cli_state_in(&home, Some(&saved()));
         assert!(state.configured && state.current, "{state:?}");
-        assert_eq!(state.detail.as_deref(), Some("~/.appsproxy-agy/bin/agy"));
+        assert_eq!(state.detail.as_deref(), Some("~/.ai-apps-proxy-agy/bin/agy"));
 
         // Выключение: блок убран, каталог удалён, остальное в профиле как было.
         antigravity_cli_disable_in(&home).unwrap();
@@ -970,7 +970,7 @@ mod tests {
 
     #[test]
     fn block_removal_keeps_lines_around_it() {
-        let text = "before\n# >>> appsproxy codex >>>\nhook\n# <<< appsproxy codex <<<\nafter\n";
+        let text = "before\n# >>> ai-apps-proxy codex >>>\nhook\n# <<< ai-apps-proxy codex <<<\nafter\n";
         assert_eq!(
             without_block(text, CODEX_MARK_START, CODEX_MARK_END),
             "before\nafter\n"
@@ -1006,12 +1006,12 @@ mod tests {
             std::fs::read_to_string(home.join(".zshrc")).unwrap(),
             format!("export A=1\n{}", profile_block(&CODEX_WRAPPER))
         );
-        assert!(home.join(".appsproxy-codex/proxy.env").is_file());
-        assert!(!home.join(".appsproxy-agy").exists());
+        assert!(home.join(".ai-apps-proxy-codex/proxy.env").is_file());
+        assert!(!home.join(".ai-apps-proxy-agy").exists());
 
         codex_cli_disable_in(&home).unwrap();
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), "export A=1\n");
-        assert!(!home.join(".appsproxy-codex").exists());
+        assert!(!home.join(".ai-apps-proxy-codex").exists());
     }
 
     /// Запуск обёртки с данным PATH в чистом окружении: наследованные переменные

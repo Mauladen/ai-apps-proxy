@@ -35,14 +35,14 @@ export const TOOLS = [
     id: "codex-cli",
     name: "Codex CLI",
     check: "openai",
-    wrapper: "~/.appsproxy-codex/bin/codex",
+    wrapper: "~/.ai-apps-proxy-codex/bin/codex",
     info: (s: AppState) => s.codex_cli,
   },
   {
     id: "antigravity-cli",
     name: "Antigravity CLI",
     check: "google",
-    wrapper: "~/.appsproxy-agy/bin/agy",
+    wrapper: "~/.ai-apps-proxy-agy/bin/agy",
     info: (s: AppState) => s.antigravity_cli,
   },
 ] as const;

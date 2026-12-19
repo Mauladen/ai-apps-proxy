@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager as _, Wry};
 use crate::core;
 use crate::model::{AppState, Report};
 
-const TRAY_ID: &str = "appsproxy-tray";
+const TRAY_ID: &str = "ai-apps-proxy-tray";
 const MENU_OPEN: &str = "tray-open";
 const MENU_PROXY: &str = "tray-proxy";
 const MENU_RELAY: &str = "tray-relay";
@@ -97,15 +97,15 @@ async fn diagnostics(report: Option<Report>) -> Result<String, String> {
     blocking(move || core::diagnostics_text(report.as_ref())).await
 }
 
-/// Какой всплывающий элемент показать при запуске (`APPSPROXY_DEMO=toast|dialog`).
+/// Какой всплывающий элемент показать при запуске (`AI_APPS_PROXY_DEMO=toast|dialog`).
 #[tauri::command]
 fn demo_overlay() -> Option<&'static str> {
     core::demo::overlay()
 }
 
-/// `APPSPROXY_THEME=dark|light` — принудительная тема для проверки вида.
+/// `AI_APPS_PROXY_THEME=dark|light` — принудительная тема для проверки вида.
 fn forced_theme() -> Option<tauri::Theme> {
-    match std::env::var("APPSPROXY_THEME").as_deref() {
+    match std::env::var("AI_APPS_PROXY_THEME").as_deref() {
         Ok("dark") => Some(tauri::Theme::Dark),
         Ok("light") => Some(tauri::Theme::Light),
         _ => None,
@@ -197,9 +197,9 @@ fn set_tray_menu_content(app: &AppHandle, status: TrayStatus) {
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
     let _ = menu.open.set_text(if visible {
-        "Скрыть AppsProxy"
+        "Скрыть AIAppsProxy"
     } else {
-        "Открыть AppsProxy"
+        "Открыть AIAppsProxy"
     });
     let _ = menu.proxy.set_text(status.proxy);
     let _ = menu.relay.set_text(status.relay);
@@ -234,7 +234,7 @@ fn on_tray_menu_event(app: &AppHandle, event: MenuEvent) {
                     core::autostart::autostart_enabled_in(&core::config::home_dir())
                 };
                 if let Err(err) = core::set_autostart(!current) {
-                    eprintln!("AppsProxy: не удалось переключить автозапуск: {err}");
+                    eprintln!("AIAppsProxy: не удалось переключить автозапуск: {err}");
                 }
                 refresh_tray_menu_sync(&app);
             });
@@ -243,7 +243,7 @@ fn on_tray_menu_event(app: &AppHandle, event: MenuEvent) {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(err) = core::service::open_logs() {
-                    eprintln!("AppsProxy: не удалось открыть логи: {err}");
+                    eprintln!("AIAppsProxy: не удалось открыть логи: {err}");
                 }
                 refresh_tray_menu_sync(&app);
             });
@@ -276,9 +276,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<TrayMenu> {
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false)
     {
-        "Скрыть AppsProxy"
+        "Скрыть AIAppsProxy"
     } else {
-        "Открыть AppsProxy"
+        "Открыть AIAppsProxy"
     };
     let open = MenuItem::with_id(app, MENU_OPEN, open_text, true, None::<&str>)?;
     let proxy_item = MenuItem::with_id(app, MENU_PROXY, status.proxy, false, None::<&str>)?;
@@ -292,7 +292,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<TrayMenu> {
         None::<&str>,
     )?;
     let logs_item = MenuItem::with_id(app, MENU_LOGS, "Открыть логи", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, MENU_QUIT, "Выйти из AppsProxy", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "Выйти из AIAppsProxy", true, None::<&str>)?;
     let menu = MenuBuilder::new(app)
         .item(&open)
         .separator()
@@ -309,7 +309,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<TrayMenu> {
         .icon_templated(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("AppsProxy")
+        .tooltip("AIAppsProxy")
         .on_menu_event(on_tray_menu_event)
         .on_tray_icon_event(on_tray_icon_event)
         .build(app)?;
@@ -361,7 +361,7 @@ pub fn run(start_hidden: bool) {
             demo_overlay
         ])
         .build(tauri::generate_context!())
-        .expect("не удалось запустить окно AppsProxy");
+        .expect("не удалось запустить окно AIAppsProxy");
     app.run(|app_handle, event| {
         #[cfg(target_os = "macos")]
         if matches!(event, tauri::RunEvent::Reopen { .. }) {

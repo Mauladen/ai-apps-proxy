@@ -1,17 +1,17 @@
 //! Автозапуск приложения при входе в систему.
 //!
-//! Собственный LaunchAgent `local.appsproxy.app.plist` без `KeepAlive`:
+//! Собственный LaunchAgent `local.ai-apps-proxy.app.plist` без `KeepAlive`:
 //! он запускает текущий бинарник с `--hidden` и не перезапускает его после
-//! «Выйти из AppsProxy». Служба релея `local.appsproxy.relay` остаётся отдельной.
+//! «Выйти из AIAppsProxy». Служба релея `local.ai-apps-proxy.relay` остаётся отдельной.
 
 use std::path::{Path, PathBuf};
 
 use super::config;
 
 /// Метка LaunchAgent приложения.
-pub const APP_AGENT_LABEL: &str = "local.appsproxy.app";
+pub const APP_AGENT_LABEL: &str = "local.ai-apps-proxy.app";
 
-/// Путь `~/Library/LaunchAgents/local.appsproxy.app.plist`.
+/// Путь `~/Library/LaunchAgents/local.ai-apps-proxy.app.plist`.
 pub fn agent_path_in(home: &Path) -> PathBuf {
     home.join("Library/LaunchAgents").join(format!("{APP_AGENT_LABEL}.plist"))
 }
@@ -66,7 +66,7 @@ mod tests {
     fn temp_home(tag: &str) -> PathBuf {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let home = std::env::temp_dir().join(format!("appsproxy-autostart-test-{}-{index}-{tag}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("ai-apps-proxy-autostart-test-{}-{index}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         home
@@ -74,25 +74,25 @@ mod tests {
 
     #[test]
     fn plist_runs_hidden_at_login_without_keep_alive() {
-        let exe = Path::new("/Applications/A & B.app/Contents/MacOS/appsproxy");
+        let exe = Path::new("/Applications/A & B.app/Contents/MacOS/ai-apps-proxy");
         let text = app_autostart_plist(exe);
-        assert!(text.contains("<string>local.appsproxy.app</string>"), "{text}");
+        assert!(text.contains("<string>local.ai-apps-proxy.app</string>"), "{text}");
         assert!(text.contains("<key>ProgramArguments</key>"), "{text}");
         assert!(
-            text.contains("<string>/Applications/A &amp; B.app/Contents/MacOS/appsproxy</string>"),
+            text.contains("<string>/Applications/A &amp; B.app/Contents/MacOS/ai-apps-proxy</string>"),
             "{text}"
         );
         assert!(text.contains("<string>--hidden</string>"), "{text}");
         assert!(text.contains("<key>RunAtLoad</key>"), "{text}");
         assert!(text.contains("<true/>"), "{text}");
         assert!(!text.contains("KeepAlive"), "{text}");
-        assert!(!text.contains("local.appsproxy.relay"), "{text}");
+        assert!(!text.contains("local.ai-apps-proxy.relay"), "{text}");
     }
 
     #[test]
     fn autostart_creates_and_removes_the_plist() {
         let home = temp_home("toggle");
-        let exe = Path::new("/Applications/AppsProxy.app/Contents/MacOS/appsproxy");
+        let exe = Path::new("/Applications/AIAppsProxy.app/Contents/MacOS/ai-apps-proxy");
         assert!(!autostart_enabled_in(&home));
 
         set_autostart_in(&home, exe, true).unwrap();

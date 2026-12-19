@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "appsproxy-ui",
+      "name": "ai-apps-proxy-ui",
       "dependencies": {
         "@tauri-apps/api": "^2.13.0",
         "react": "^19.3.1",

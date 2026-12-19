@@ -89,15 +89,15 @@ jobs:
 
       - name: Проверить артефакты сборки
         run: |
-          test -f "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AppsProxy_${GITHUB_REF_NAME#v}_aarch64.dmg"
-          test -d src-tauri/target/aarch64-apple-darwin/release/bundle/macos/AppsProxy.app
+          test -f "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AIAppsProxy_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          test -d src-tauri/target/aarch64-apple-darwin/release/bundle/macos/AIAppsProxy.app
 
       # shortcut: только unsigned aarch64-apple-darwin DMG; расширить matrix на x86_64/Linux/Windows и Apple signing по мере необходимости
       - name: Опубликовать DMG в GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          dmg="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AppsProxy_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          dmg="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AIAppsProxy_${GITHUB_REF_NAME#v}_aarch64.dmg"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
           else

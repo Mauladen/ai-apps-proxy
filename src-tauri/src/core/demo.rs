@@ -1,15 +1,15 @@
 //! Образцы состояния для проверки внешнего вида окна без обращения к системе.
-//! Включаются переменной `APPSPROXY_DEMO=<вид>`: form, view, ok, warn, legacy, tools, toast, dialog, diagnostics.
+//! Включаются переменной `AI_APPS_PROXY_DEMO=<вид>`: form, view, ok, warn, legacy, tools, toast, dialog, diagnostics.
 //! В демо-режиме окно ничего не меняет в системе.
 
 use crate::model::{AppInfo, AppState, Check, LegacyProxy, Link, Proxy, Report, ServiceInfo, ToolInfo, Verdict};
 
 pub fn enabled() -> bool {
-    std::env::var("APPSPROXY_DEMO").is_ok()
+    std::env::var("AI_APPS_PROXY_DEMO").is_ok()
 }
 
 fn scenario() -> String {
-    std::env::var("APPSPROXY_DEMO").unwrap_or_default()
+    std::env::var("AI_APPS_PROXY_DEMO").unwrap_or_default()
 }
 
 fn app(id: &str, name: &str, installed: bool, running: bool, routed: bool, check: &str) -> AppInfo {
@@ -99,7 +99,7 @@ pub fn state_for(name: &str) -> AppState {
         antigravity_cli: ToolInfo {
             configured: name == "tools" || name == "diagnostics",
             current: name == "tools",
-            detail: (name == "diagnostics").then(|| "~/.appsproxy-agy/bin/agy".to_owned()),
+            detail: (name == "diagnostics").then(|| "~/.ai-apps-proxy-agy/bin/agy".to_owned()),
         },
         autostart: name == "ok",
     }

@@ -73,7 +73,7 @@
     "antigravity_cli": {
       "configured": true,
       "current": false,
-      "detail": "~/.appsproxy-agy/bin/agy"
+      "detail": "~/.ai-apps-proxy-agy/bin/agy"
     },
     "autostart": false
   },

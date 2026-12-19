@@ -1,11 +1,11 @@
 [package]
-name = "appsproxy"
+name = "ai-apps-proxy"
 version = "0.0.2"
 edition = "2024"
 description = "Локальный релей: избранные программы и терминальные инструменты идут через сохранённый прокси"
 
 [[bin]]
-name = "appsproxy"
+name = "ai-apps-proxy"
 path = "src/main.rs"
 
 [build-dependencies]

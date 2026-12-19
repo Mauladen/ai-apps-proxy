@@ -17,7 +17,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(12);
 /// Таймаут каждого HTTP-запроса.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Имя программы в заголовке User-Agent (в оригинале — `Mozilla/5.0 (VelsProxy)`).
-const USER_AGENT: &str = "Mozilla/5.0 (AppsProxy)";
+const USER_AGENT: &str = "Mozilla/5.0 (AIAppsProxy)";
 
 const PROBE: &str = "CONNECT api.ipify.org:443 HTTP/1.1\r\nHost: api.ipify.org:443\r\n";
 const IP_URL: &str = "https://api.ipify.org";
