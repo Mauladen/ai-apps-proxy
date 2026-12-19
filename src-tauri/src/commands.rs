@@ -3,10 +3,13 @@
 //! уходит в spawn_blocking: синхронная команда Tauri выполнялась бы в главном
 //! потоке и замораживала окно.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, MenuBuilder, MenuEvent, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager as _, Wry};
+use tauri::{AppHandle, Manager as _, WebviewWindow, Wry};
 
 use crate::core;
 use crate::model::{AppState, Proxy, ProxyDraft, Report};
@@ -139,6 +142,136 @@ fn forced_theme() -> Option<tauri::Theme> {
     }
 }
 
+/// Защита от гонки на macOS: клик по иконке трея сначала вызывает blur окна
+/// (`Focused(false)` скрывает поповер), а затем приходит `TrayIconEvent::Click`.
+const BLUR_REOPEN_GUARD: Duration = Duration::from_millis(200);
+
+/// Последнее известное положение иконки трея (в пикселях экрана).
+#[derive(Default)]
+struct LastTrayRect(Mutex<Option<tauri::Rect>>);
+
+/// Момент последнего автоскрытия поповера по потере фокуса.
+#[derive(Default)]
+struct LastBlurHide(Mutex<Option<Instant>>);
+
+/// Чистый расчёт позиции поповера под иконкой трея в физических пикселях.
+fn popover_position(
+    tray_pos: (f64, f64),
+    tray_size: (f64, f64),
+    win_size: (f64, f64),
+    monitor_pos: (f64, f64),
+    monitor_size: (f64, f64),
+    scale: f64,
+) -> tauri::PhysicalPosition<i32> {
+    let margin = 8.0 * scale;
+    let gap = 6.0 * scale;
+    let (tray_x, tray_y) = tray_pos;
+    let (tray_w, tray_h) = tray_size;
+    let (win_w, win_h) = win_size;
+    let (monitor_x, monitor_y) = monitor_pos;
+    let (monitor_w, monitor_h) = monitor_size;
+
+    let centered = tray_x + (tray_w - win_w) / 2.0;
+    let min_x = monitor_x + margin;
+    let max_x = (monitor_x + monitor_w - win_w - margin).max(min_x);
+    let x = centered.clamp(min_x, max_x);
+
+    let below = tray_y + tray_h + gap;
+    let max_y = monitor_y + monitor_h - win_h - margin;
+    let y = below.min(max_y);
+
+    tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32)
+}
+
+fn should_suppress_reopen(last_blur: Option<Instant>, now: Instant) -> bool {
+    last_blur.is_some_and(|at| now.saturating_duration_since(at) < BLUR_REOPEN_GUARD)
+}
+
+/// Переводит `Rect` из события трея в физические координаты с учётом `scale`.
+fn tray_rect_physical(rect: tauri::Rect, scale: f64) -> ((f64, f64), (f64, f64)) {
+    let (px, py) = match rect.position {
+        tauri::Position::Physical(pos) => (f64::from(pos.x), f64::from(pos.y)),
+        tauri::Position::Logical(pos) => (pos.x * scale, pos.y * scale),
+    };
+    let (sw, sh) = match rect.size {
+        tauri::Size::Physical(size) => (f64::from(size.width), f64::from(size.height)),
+        tauri::Size::Logical(size) => (size.width * scale, size.height * scale),
+    };
+    ((px, py), (sw, sh))
+}
+
+fn remember_tray_rect(app: &AppHandle, rect: tauri::Rect) {
+    if let Some(state) = app.try_state::<LastTrayRect>()
+        && let Ok(mut slot) = state.0.lock()
+    {
+        *slot = Some(rect);
+    }
+}
+
+fn monitor_for_tray_rect(app: &AppHandle, window: &WebviewWindow, rect: tauri::Rect) -> Option<tauri::Monitor> {
+    if let Ok(monitors) = app.available_monitors() {
+        for monitor in monitors {
+            let scale = monitor.scale_factor();
+            let ((tx, ty), (tw, th)) = tray_rect_physical(rect, scale);
+            let cx = tx + tw / 2.0;
+            let cy = ty + th / 2.0;
+            let pos = monitor.position();
+            let size = monitor.size();
+            let mx = f64::from(pos.x);
+            let my = f64::from(pos.y);
+            let mw = f64::from(size.width);
+            let mh = f64::from(size.height);
+            if cx >= mx && cx < mx + mw && cy >= my && cy < my + mh {
+                return Some(monitor);
+            }
+        }
+    }
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+fn place_popover(app: &AppHandle, window: &WebviewWindow, rect: Option<tauri::Rect>) {
+    if let Some(rect) = rect {
+        remember_tray_rect(app, rect);
+    }
+    let rect = rect
+        .or_else(|| {
+            app.tray_by_id(TRAY_ID)
+                .and_then(|tray| tray.rect().ok().flatten())
+        })
+        .or_else(|| {
+            app.try_state::<LastTrayRect>()
+                .and_then(|state| state.0.lock().ok().and_then(|slot| *slot))
+        });
+    let Some(rect) = rect else {
+        return;
+    };
+
+    let Some(monitor) = monitor_for_tray_rect(app, window, rect) else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let (tray_pos, tray_size) = tray_rect_physical(rect, scale);
+    let win = window.outer_size().unwrap_or_else(|_| {
+        tauri::PhysicalSize::new((390.0 * scale).round() as u32, (720.0 * scale).round() as u32)
+    });
+    let monitor_pos = monitor.position();
+    let monitor_size = monitor.size();
+    let position = popover_position(
+        tray_pos,
+        tray_size,
+        (f64::from(win.width), f64::from(win.height)),
+        (f64::from(monitor_pos.x), f64::from(monitor_pos.y)),
+        (f64::from(monitor_size.width), f64::from(monitor_size.height)),
+        scale,
+    );
+    let _ = window.set_position(position);
+}
+
+/// Показ окна без позиционирования — только для демо-режима при старте.
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -147,16 +280,28 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn toggle_main_window(app: &AppHandle) {
+fn show_popover(app: &AppHandle, window: &WebviewWindow, rect: Option<tauri::Rect>) {
+    place_popover(app, window, rect);
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+fn toggle_popover(app: &AppHandle, rect: Option<tauri::Rect>, respect_blur_guard: bool) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
     if window.is_visible().unwrap_or(false) {
         let _ = window.hide();
     } else {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        let suppressed = respect_blur_guard
+            && app
+                .try_state::<LastBlurHide>()
+                .and_then(|state| state.0.lock().ok().and_then(|mut slot| slot.take()))
+                .is_some_and(|at| should_suppress_reopen(Some(at), Instant::now()));
+        if !suppressed {
+            show_popover(app, &window, rect);
+        }
     }
     refresh_tray_menu(app);
 }
@@ -251,7 +396,7 @@ fn refresh_tray_from_state(app: &AppHandle, state: &AppState) {
 fn on_tray_menu_event(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
     match id {
-        MENU_OPEN => toggle_main_window(app),
+        MENU_OPEN => toggle_popover(app, None, false),
         MENU_AUTOSTART => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -285,8 +430,13 @@ fn on_tray_icon_event(tray: &tauri::tray::TrayIcon, event: TrayIconEvent) {
         TrayIconEvent::Click {
             button: MouseButton::Left,
             button_state: MouseButtonState::Up,
+            rect,
             ..
-        } => toggle_main_window(tray.app_handle()),
+        } => {
+            let app = tray.app_handle();
+            remember_tray_rect(app, rect);
+            toggle_popover(app, Some(rect), true);
+        }
         TrayIconEvent::Click {
             button: MouseButton::Right,
             button_state: MouseButtonState::Up,
@@ -351,6 +501,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<TrayMenu> {
 pub fn run(start_hidden: bool) {
     let app = tauri::Builder::default()
         .setup(move |app| {
+            app.manage(LastTrayRect::default());
+            app.manage(LastBlurHide::default());
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             if let (Some(theme), Some(window)) = (forced_theme(), app.get_webview_window("main")) {
@@ -359,19 +511,43 @@ pub fn run(start_hidden: bool) {
             }
             let tray = build_tray(app)?;
             let _ = app.manage(tray);
-            if !start_hidden {
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                // Поповер должен открываться на текущем рабочем столе, а не
+                // перекидывать пользователя на Space, где окно было создано.
+                let _ = window.set_visible_on_all_workspaces(true);
+            }
+            if core::demo::enabled() && !start_hidden {
+                // Приложение живёт в статус-баре; окно при старте показываем
+                // только в демо-режиме для визуальной проверки.
                 show_main_window(app.handle());
             }
             refresh_tray_menu(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == "main"
-            {
-                api.prevent_close();
-                let _ = window.hide();
-                refresh_tray_menu(window.app_handle());
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    refresh_tray_menu(window.app_handle());
+                }
+                tauri::WindowEvent::Focused(false)
+                    if !core::demo::enabled() && window.is_visible().unwrap_or(false) =>
+                {
+                    let _ = window.hide();
+                    let app = window.app_handle();
+                    if let Some(state) = app.try_state::<LastBlurHide>()
+                        && let Ok(mut slot) = state.0.lock()
+                    {
+                        *slot = Some(Instant::now());
+                    }
+                    refresh_tray_menu(app);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -396,7 +572,9 @@ pub fn run(start_hidden: bool) {
     app.run(|app_handle, event| {
         #[cfg(target_os = "macos")]
         if matches!(event, tauri::RunEvent::Reopen { .. }) {
-            show_main_window(app_handle);
+            if let Some(window) = app_handle.get_webview_window("main") {
+                show_popover(app_handle, &window, None);
+            }
             refresh_tray_menu(app_handle);
         }
         #[cfg(not(target_os = "macos"))]
@@ -422,6 +600,72 @@ mod tests {
         "diagnostics",
         "settings",
     ];
+
+    #[test]
+    fn popover_position_centers_under_tray_icon() {
+        let pos = popover_position(
+            (700.0, 0.0),
+            (24.0, 24.0),
+            (390.0, 720.0),
+            (0.0, 0.0),
+            (1440.0, 900.0),
+            1.0,
+        );
+        assert_eq!(pos, tauri::PhysicalPosition::new(517, 30));
+    }
+
+    #[test]
+    fn popover_position_clamps_at_right_edge() {
+        // Иконка рядом с часами macOS.
+        let pos = popover_position(
+            (1400.0, 0.0),
+            (24.0, 24.0),
+            (390.0, 720.0),
+            (0.0, 0.0),
+            (1440.0, 900.0),
+            1.0,
+        );
+        assert_eq!(pos.x, 1440 - 390 - 8);
+        assert_eq!(pos.y, 30);
+    }
+
+    #[test]
+    fn popover_position_clamps_at_left_and_bottom_edges() {
+        let pos = popover_position(
+            (0.0, 850.0),
+            (24.0, 24.0),
+            (390.0, 720.0),
+            (0.0, 0.0),
+            (1440.0, 900.0),
+            1.0,
+        );
+        assert_eq!(pos.x, 8);
+        assert_eq!(pos.y, 900 - 720 - 8);
+    }
+
+    #[test]
+    fn popover_position_on_secondary_monitor_with_retina_scale() {
+        let pos = popover_position(
+            (4000.0, 40.0),
+            (48.0, 48.1),
+            (780.0, 1440.0),
+            (2880.0, 0.0),
+            (3840.0, 2160.0),
+            2.0,
+        );
+        // Центр: 4000 + (48 - 780) / 2 = 3634 (в пределах второго монитора).
+        assert_eq!(pos.x, 3634);
+        // Низ иконки: 40 + 48 + 12 = 100.
+        assert_eq!(pos.y, 100);
+    }
+
+    #[test]
+    fn blur_reopen_guard_suppresses_only_within_window() {
+        let now = Instant::now();
+        assert!(!should_suppress_reopen(None, now));
+        assert!(should_suppress_reopen(Some(now - Duration::from_millis(50)), now));
+        assert!(!should_suppress_reopen(Some(now - Duration::from_millis(250)), now));
+    }
 
     #[test]
     fn relay_status_distinguishes_disabled_and_not_responding() {
