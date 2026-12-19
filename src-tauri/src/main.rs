@@ -1,5 +1,5 @@
-//! Точка входа: команды командной строки (`relay-service`, `state`, `check`, `relay [порт]`)
-//! или окно на Tauri.
+//! Точка входа: команды командной строки (`relay-service`, `state`, `check`, `relay [порт]`,
+//! `cleanup`) или окно на Tauri.
 
 mod commands;
 mod core;
@@ -12,6 +12,18 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         // Команды командной строки — как у оригинала (`run` 0x10029f288).
         Some("relay-service") => return ExitCode::from(core::relay::service_main().clamp(0, 255) as u8),
+        Some("cleanup") => {
+            return match core::cleanup() {
+                Ok(()) => {
+                    println!("AIAppsProxy: системные настройки и файлы приложения удалены.");
+                    ExitCode::SUCCESS
+                }
+                Err(text) => {
+                    eprintln!("{text}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some("state") => {
             match serde_json::to_string_pretty(&core::get_state()) {
                 Ok(text) => println!("{text}"),

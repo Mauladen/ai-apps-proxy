@@ -24,17 +24,19 @@ pub const CODEX_CLI: &str = "codex-cli";
 pub const ANTIGRAVITY_CLI: &str = "antigravity-cli";
 
 /// Каталог обёртки Codex CLI (в домашнем каталоге).
-const CODEX_DIR: &str = ".ai-apps-proxy-codex";
+pub(crate) const CODEX_DIR: &str = ".ai-apps-proxy-codex";
 /// Резервные копии файлов оболочки перед правкой.
-const CODEX_BACKUPS: &str = ".ai-apps-proxy-codex-backups";
+pub(crate) const CODEX_BACKUPS: &str = ".ai-apps-proxy-codex-backups";
 /// Границы блока Codex CLI, который добавляется в файлы оболочки.
 const CODEX_MARK_START: &str = "# >>> ai-apps-proxy codex >>>";
 const CODEX_MARK_END: &str = "# <<< ai-apps-proxy codex <<<";
 
 /// Каталог обёртки Antigravity CLI (в домашнем каталоге).
-const AGY_DIR: &str = ".ai-apps-proxy-agy";
+pub(crate) const AGY_DIR: &str = ".ai-apps-proxy-agy";
 /// Резервные копии файлов оболочки перед правкой.
-const AGY_BACKUPS: &str = ".ai-apps-proxy-agy-backups";
+pub(crate) const AGY_BACKUPS: &str = ".ai-apps-proxy-agy-backups";
+/// Резервные копии `~/.claude/settings.json` перед правкой.
+pub(crate) const CLAUDE_BACKUPS: &str = ".claude/proxy-backups";
 /// Границы блока Antigravity CLI, который добавляется в файлы оболочки.
 const AGY_MARK_START: &str = "# >>> ai-apps-proxy agy >>>";
 const AGY_MARK_END: &str = "# <<< ai-apps-proxy agy <<<";
@@ -181,7 +183,7 @@ fn claude_save_in(home: &Path, settings: &Map<String, Value>) -> Result<(), Stri
         std::fs::create_dir_all(parent).map_err(|err| format!("не удалось записать {}: {err}", file_label(&path, home)))?;
     }
     if path.exists() {
-        backup(&path, &home.join(".claude/proxy-backups"), "settings")?;
+        backup(&path, &home.join(CLAUDE_BACKUPS), "settings")?;
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(settings.clone())).map_err(|err| err.to_string())?;
     text.push('\n');

@@ -103,3 +103,20 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "$dmg" --title "$GITHUB_REF_NAME" --generate-notes
           fi
+
+      - name: Обновить версию и sha256 в cask
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          dmg="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/AIAppsProxy_${version}_aarch64.dmg"
+          sha="$(shasum -a 256 "$dmg" | awk '{print $1}')"
+          git fetch --depth=1 origin main
+          git checkout -f -B cask-update FETCH_HEAD
+          sed -i '' -E "s/^  version \".*\"$/  version \"${version}\"/; s/^  sha256 .*$/  sha256 \"${sha}\"/" Casks/ai-apps-proxy.rb
+          if git diff --quiet -- Casks/ai-apps-proxy.rb; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/ai-apps-proxy.rb
+          git commit -m "chore: обновить cask для ${GITHUB_REF_NAME}"
+          git push origin HEAD:main

@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod autostart;
 pub mod checks;
+pub mod cleanup;
 pub mod config;
 pub mod demo;
 pub mod proxy;
@@ -410,6 +411,11 @@ pub fn tool_set(id: &str, on: bool) -> Result<(), String> {
         }
         _ => Err("Неизвестная программа".into()),
     }
+}
+
+/// Полностью убрать системные настройки и файлы приложения (команда CLI и cask `zap`).
+pub fn cleanup() -> Result<(), String> {
+    cleanup::run()
 }
 
 /// Автозапуск приложения при входе в систему (`local.ai-apps-proxy.app`).

@@ -70,13 +70,32 @@ CI=true bun tauri build --target aarch64-apple-darwin
 Тег должен совпадать с `version` из `src-tauri/tauri.conf.json` и `src-tauri/Cargo.toml`.
 CI прогоняет проверки (без `e2e/screens.spec.ts`) и публикует неподписанный `AIAppsProxy_<version>_aarch64.dmg` в GitHub Releases.
 
+## Homebrew
+
+Cask лежит в `Casks/ai-apps-proxy.rb`. `brew uninstall --zap` вместе с приложением убирает
+системный автопрокси, переменные launchd, LaunchAgents, обёртки Codex CLI и Antigravity CLI,
+блоки в профилях оболочки, `env.HTTPS_PROXY` в `~/.claude/settings.json` и каталоги данных.
+Если маршруты были включены, macOS спросит пароль администратора, чтобы вернуть прежнюю
+автонастройку сети.
+
+```sh
+brew tap Mauladen/ai-apps-proxy https://github.com/Mauladen/ai-apps-proxy
+brew trust Mauladen/ai-apps-proxy
+brew install --cask ai-apps-proxy
+
+brew uninstall --zap --cask ai-apps-proxy
+```
+
+После релиза `release.yml` сам подставляет версию и sha256 скачанного DMG в cask на `main`.
+
 ## Команды командной строки
 
 Тот же бинарник работает и без окна. Внутри `.app` он лежит в `Contents/MacOS/`.
 
-| Команда                   | Что делает                        |
-| ------------------------- | --------------------------------- |
-| `ai-apps-proxy state`         | печатает состояние в JSON         |
-| `ai-apps-proxy check`         | проверяет прокси и печатает отчёт |
-| `ai-apps-proxy relay-service` | служба релея под launchd          |
-| `ai-apps-proxy relay [порт]`  | разовый релей в этом процессе     |
+| Команда                       | Что делает                                      |
+| ----------------------------- | ----------------------------------------------- |
+| `ai-apps-proxy state`         | печатает состояние в JSON                       |
+| `ai-apps-proxy check`         | проверяет прокси и печатает отчёт               |
+| `ai-apps-proxy relay-service` | служба релея под launchd                        |
+| `ai-apps-proxy relay [порт]`  | разовый релей в этом процессе                   |
+| `ai-apps-proxy cleanup`       | убирает системные настройки и файлы приложения   |
