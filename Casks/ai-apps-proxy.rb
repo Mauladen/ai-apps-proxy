@@ -1,6 +1,6 @@
 cask "ai-apps-proxy" do
   version "0.0.4"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "eb16f9400a27409122513be79069ad45ccc661db12baa4eb504f899c8e6b9154"
 
   url "https://github.com/Mauladen/ai-apps-proxy/releases/download/v#{version}/AIAppsProxy_#{version}_aarch64.dmg"
   name "AIAppsProxy"
