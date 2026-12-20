@@ -402,7 +402,7 @@ describe("reduce", () => {
       model: expect.objectContaining({ confirm: null, busy: new Set([id]) }),
       actions: [{ kind: "setRouted", id, on }],
     });
-    // Релей уже работает или конфликта нет: оригинал не спрашивает.
+    // Релей уже работает или конфликта нет: подтверждение не нужно.
     expect(on("warn", { ...vpn, active: true }, "codex")).toEqual(
       setNow("codex", true),
     );

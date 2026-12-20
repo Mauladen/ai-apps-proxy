@@ -18,7 +18,7 @@ document.addEventListener("contextmenu", (event) => {
 });
 
 // Кольцо фокуса показывается только при работе клавиатурой: браузер рисует его и вокруг
-// кнопки, получившей фокус программно (диалог), а в оригинале его там нет.
+// кнопки диалога, получившей фокус программно, поэтому включаем его только после Tab.
 const root = document.documentElement;
 root.addEventListener("pointerdown", () => (root.dataset.input = "mouse"));
 root.addEventListener("keydown", (event) => {

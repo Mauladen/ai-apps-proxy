@@ -1,4 +1,4 @@
-//! Состояние для окна — ответ `get_state` (оригинал: 0x100168fa0).
+//! Состояние для окна — ответ `get_state`.
 //! Ничего не меняет: читает настройки и спрашивает `networksetup`.
 
 use crate::model::{AppState, LegacyProxy, ServiceInfo};

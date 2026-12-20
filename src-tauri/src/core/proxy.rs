@@ -1,11 +1,7 @@
 //! Строка прокси: разбор, адрес для программ и заголовок авторизации,
 //! а также поиск настроек прежней установки.
-//!
-//! Оригинал (src/proxy.rs): разбор — 0x100166070, «похоже на порт» — 0x1001679bc,
-//! «чистый хост» — 0x100167ac4, адрес прокси — 0x10015aab0, заголовок — 0x100216bd4,
-//! поиск прежних настроек — 0x100165444.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 
@@ -28,7 +24,7 @@ pub fn is_clean_host(text: &str) -> bool {
 
 /// Разбирает строку вроде `http://user:pass@host:8000`.
 ///
-/// Правила оригинала:
+/// Правила разбора:
 /// 1. обрезать пробелы; пустая строка — ошибка;
 /// 2. схема `http`/`https` — HTTP-прокси, `socks5`/`socks5h` — SOCKS5, `socks4`/`socks4a` — ошибка, прочая — «непонятный тип»;
 /// 3. от адреса отрезается всё с первого `/`;
@@ -252,7 +248,10 @@ fn proxy_from_parts(host: Option<&str>, port: Option<&str>, user: Option<&str>, 
 pub fn legacy_lookup() -> Option<Proxy> {
     let home = config::home_dir();
     let support = dirs::data_local_dir()?;
+    legacy_lookup_in(&home, &support)
+}
 
+fn legacy_lookup_in(home: &Path, support: &Path) -> Option<Proxy> {
     // Предшественник: такое же хранилище, только в своём каталоге.
     let path = support.join("VelsProxy").join("config.json");
     if let Ok(text) = std::fs::read_to_string(&path)
@@ -348,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_errors_like_the_original() {
+    fn reports_parse_errors() {
         assert_eq!(parse("   ").unwrap_err(), "пустая строка");
         assert_eq!(parse("socks4://h:1080").unwrap_err(), "SOCKS4 не поддерживается, нужен SOCKS5 или HTTP(S)-прокси");
         assert_eq!(parse("ftp://h:21").unwrap_err(), "непонятный тип прокси «ftp»");
@@ -379,5 +378,93 @@ mod tests {
         assert_eq!(url(&proxy("2001:db8::1", 8080, None, None)), "http://[2001:db8::1]:8080");
         let socks = Proxy { protocol: ProxyProtocol::Socks5, ..proxy("h", 1080, Some("u"), Some("p")) };
         assert_eq!(url(&socks), "socks5h://u:p@h:1080");
+    }
+
+    #[test]
+    fn parses_arbitrary_strings_without_panicking_and_keeps_invariants() {
+        use proptest::prelude::*;
+        proptest!(|(raw in ".{0,120}")| {
+            if let Ok(parsed) = parse(&raw) {
+                prop_assert!(!parsed.host.is_empty());
+                prop_assert!(is_clean_host(&parsed.host));
+                prop_assert!(parsed.port >= 1);
+                prop_assert!(parsed.user.is_some() || parsed.pass.is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn url_roundtrips_through_parse_for_safe_components() {
+        use proptest::prelude::*;
+        let host = "[a-z0-9][a-z0-9.-]{0,18}[a-z0-9]|[a-z0-9]";
+        let token = "[a-zA-Z0-9._-]{1,12}";
+        proptest!(|(
+            host in host,
+            port in 1u16..=65535,
+            user in prop::option::of(token),
+            pass in prop::option::of(token),
+            socks in any::<bool>(),
+        )| {
+            let pass = if user.is_some() { pass } else { None };
+            let proxy = Proxy {
+                host,
+                port,
+                protocol: if socks { ProxyProtocol::Socks5 } else { ProxyProtocol::Http },
+                has_password: false,
+                user,
+                pass,
+            };
+            let text = url(&proxy);
+            prop_assert_eq!(parse(&text).unwrap(), proxy);
+        });
+    }
+
+    #[test]
+    fn legacy_lookup_reads_sources_in_order_from_the_given_directories() {
+        let root = std::env::temp_dir().join(format!("ai-apps-proxy-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let support = root.join("support");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&support).unwrap();
+
+        assert_eq!(legacy_lookup_in(&home, &support), None, "пустые каталоги");
+
+        // Старый oauth-конфиг предшественника: файл .conf важнее ViaProxy.
+        std::fs::create_dir_all(support.join("ClaudeViaProxy")).unwrap();
+        std::fs::write(
+            support.join("ClaudeViaProxy/config.json"),
+            r#"{"ProxyHost":"via.example","ProxyPort":3128,"ProxyUser":"u","ProxyPass":"p"}"#,
+        )
+        .unwrap();
+        let from_dir = legacy_lookup_in(&home, &support).unwrap();
+        assert_eq!(from_dir.host, "via.example");
+        assert_eq!(from_dir.port, 3128);
+        assert_eq!(from_dir.user.as_deref(), Some("u"));
+        assert_eq!(from_dir.pass.as_deref(), Some("p"));
+
+        std::fs::write(
+            home.join(".codex-proxy.conf"),
+            "PROXY_HOST='conf.example'\nPROXY_PORT=\"8080\"\nPROXY_USER='u'\nPROXY_PASS='p'\n",
+        )
+        .unwrap();
+        let from_conf = legacy_lookup_in(&home, &support).unwrap();
+        assert_eq!(from_conf.host, "conf.example");
+        assert_eq!(from_conf.port, 8080);
+        assert_eq!(from_conf.user.as_deref(), Some("u"));
+        assert_eq!(from_conf.pass.as_deref(), Some("p"));
+
+        std::fs::create_dir_all(support.join("VelsProxy")).unwrap();
+        std::fs::write(
+            support.join("VelsProxy/config.json"),
+            r#"{"proxy":{"host":"vels.example","port":443}}"#,
+        )
+        .unwrap();
+        let from_vels = legacy_lookup_in(&home, &support).unwrap();
+        assert_eq!(from_vels.host, "vels.example");
+        assert_eq!(from_vels.port, 443);
+        assert_eq!(from_vels.user, None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

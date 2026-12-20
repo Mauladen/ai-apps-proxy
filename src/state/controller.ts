@@ -343,7 +343,7 @@ export function reduce(m: Model, msg: Msg): [Model, Action[]] {
         parseError: "",
       });
     case "parseError":
-      // Как страница оригинала: первая буква заглавная.
+      // Первая буква заглавная, как в остальных ошибках формы.
       return [
         {
           ...busy(m, BUSY_SAVE, false),
@@ -693,7 +693,7 @@ export async function runAction(action: Action, api: Api): Promise<Msg[]> {
     case "appAction":
       try {
         await api.appAction(action.id, action.restart);
-        // В оригинале: через 1,5 с после открытия «занято» снимается и состояние обновляется.
+        // Через 1,5 с после открытия «занято» снимается и состояние обновляется.
         if (!action.restart) await sleep(OPEN_BUSY_MS);
         return [{ kind: "done", id: action.id }, await readState()];
       } catch (e) {
@@ -822,7 +822,7 @@ export const showForm = (m: Model): boolean =>
 
 export type Tone = "ok" | "now" | "busy";
 
-/** Статус прокси, как proxyStatus() в оригинале. */
+/** Статус прокси для карточки. */
 export function proxyStatus(m: Model): { tone: Tone; text: string } | null {
   if (m.checking) return { tone: "busy", text: T.checking };
   switch (m.report?.link) {

@@ -1,8 +1,5 @@
 //! Локальный релей: HTTP-прокси на `127.0.0.1`, который адреса включённых программ
 //! отправляет через сохранённый прокси, а всё остальное пускает напрямую.
-//!
-//! Оригинал (src/relay.rs): обработка соединения 0x100220e30, чтение заголовка
-//! 0x100223b14, служба 0x100225678, разовый релей 0x10021f1d8, журнал 0x100224344.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -27,12 +24,14 @@ const DIRECT_TIMEOUT: Duration = Duration::from_secs(15);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Предел одновременных клиентских соединений.
 const MAX_CONNECTIONS: usize = 256;
+/// Предел одновременных DNS-запросов в отдельных потоках.
+const MAX_DNS_LOOKUPS: usize = 64;
 /// Предел размера заголовка.
 const HEAD_LIMIT: usize = 65536;
 /// Порт разового релея по умолчанию и сколько портов перебирать.
 const CLI_PORT: u16 = 8899;
 const CLI_TRIES: u16 = 12;
-/// Имя программы в ответе клиенту (в оригинале — `velsproxy`).
+/// Имя программы в ответе клиенту.
 const AGENT: &str = "Proxy-Agent: ai-apps-proxy";
 
 const BAD_REQUEST: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -40,6 +39,7 @@ const BAD_GATEWAY: &str = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConn
 const TOO_MANY: &str = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const OK_DIRECT: &str = "HTTP/1.1 200 Connection Established\r\n\r\n";
 static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_DNS_LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 
 /// Куда идёт запрос.
 #[derive(Debug, PartialEq, Eq)]
@@ -110,6 +110,9 @@ fn read_head(stream: &mut TcpStream, limit: usize) -> std::io::Result<(Vec<u8>, 
     let mut chunk = [0u8; 4096];
     loop {
         if let Some(at) = find_end(&buffer) {
+            if at + 4 > limit {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "заголовок слишком велик"));
+            }
             let rest = buffer.split_off(at + 4);
             return Ok((buffer, rest));
         }
@@ -216,7 +219,49 @@ fn upstream_for(host: &str, config: &Config) -> Option<Proxy> {
 
 pub fn connect_with_timeout(host: &str, port: u16, timeout: Duration) -> std::io::Result<TcpStream> {
     let deadline = Instant::now() + timeout;
-    let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    let addresses = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        vec![SocketAddr::new(ip, port)]
+    } else {
+        // getaddrinfo не умеет таймаут: разрешение идёт в отдельном потоке, а ждём не дольше timeout.
+        if !try_reserve_connection(&ACTIVE_DNS_LOOKUPS, MAX_DNS_LOOKUPS) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "слишком много DNS-запросов",
+            ));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lookup = host.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("dns-lookup".into())
+            .spawn(move || {
+                struct LookupGuard;
+                impl Drop for LookupGuard {
+                    fn drop(&mut self) {
+                        ACTIVE_DNS_LOOKUPS.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+                let _guard = LookupGuard;
+                let result = (lookup.as_str(), port)
+                    .to_socket_addrs()
+                    .map(|addresses| addresses.collect::<Vec<_>>());
+                let _ = tx.send(result);
+            });
+        if let Err(err) = spawned {
+            ACTIVE_DNS_LOOKUPS.fetch_sub(1, Ordering::SeqCst);
+            return Err(std::io::Error::other(format!(
+                "не удалось запустить поток DNS: {err}"
+            )));
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(result) => result?,
+            Err(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "DNS не ответил вовремя",
+                ));
+            }
+        }
+    };
     let mut last = std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "нет адресов");
     for address in addresses {
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
@@ -383,6 +428,9 @@ fn pipe_with_idle(client: &mut TcpStream, remote: &mut TcpStream, idle: Duration
     };
     let _ = client_read.set_read_timeout(Some(idle));
     let _ = remote_read.set_read_timeout(Some(idle));
+    // Пишущая сторона тоже не должна висеть вечно, если получатель перестал читать.
+    let _ = client.set_write_timeout(Some(idle));
+    let _ = remote.set_write_timeout(Some(idle));
     let start = Instant::now();
     let last = AtomicU64::new(0);
     let copy = |reader: &mut TcpStream, writer: &mut TcpStream| {
@@ -672,17 +720,20 @@ fn plain_direct(
     Outcome::Done
 }
 
+fn try_reserve_connection(active: &AtomicUsize, max: usize) -> bool {
+    active
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+            (count < max).then_some(count + 1)
+        })
+        .is_ok()
+}
+
 /// Слушает порт; каждое соединение обслуживается в отдельном потоке со свежими настройками.
 fn listen(listener: TcpListener, log: Log, load: Loader) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                if ACTIVE_CONNECTIONS
-                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |active| {
-                        (active < MAX_CONNECTIONS).then_some(active + 1)
-                    })
-                    .is_err()
-                {
+                if !try_reserve_connection(&ACTIVE_CONNECTIONS, MAX_CONNECTIONS) {
                     let mut stream = stream;
                     let _ = stream.write_all(TOO_MANY.as_bytes());
                     log("слишком много соединений");
@@ -713,27 +764,33 @@ fn file_log(name: &'static str) -> Log {
 
 static ROUTING_CACHE: RwLock<Option<(Option<SystemTime>, Arc<CompiledRouting>)>> = RwLock::new(None);
 
-fn cached_routing() -> Arc<CompiledRouting> {
-    let path = config::config_path();
-    let mtime = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
-    if let Ok(cache) = ROUTING_CACHE.read()
+fn routing_for(
+    cache: &RwLock<Option<(Option<SystemTime>, Arc<CompiledRouting>)>>,
+    path: &Path,
+) -> Arc<CompiledRouting> {
+    let mtime = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    if let Ok(cache) = cache.read()
         && let Some((cached_mtime, routing)) = cache.as_ref()
         && *cached_mtime == mtime
     {
         return Arc::clone(routing);
     }
-    let routing = Arc::new(CompiledRouting::new(config::load().unwrap_or_default()));
-    if let Ok(mut cache) = ROUTING_CACHE.write() {
+    let routing = Arc::new(CompiledRouting::new(config::load_from(path).unwrap_or_default()));
+    if let Ok(mut cache) = cache.write() {
         *cache = Some((mtime, Arc::clone(&routing)));
     }
     routing
+}
+
+fn cached_routing() -> Arc<CompiledRouting> {
+    routing_for(&ROUTING_CACHE, &config::config_path())
 }
 
 fn settings_from_disk() -> (Arc<CompiledRouting>, PathBuf) {
     (cached_routing(), service::pac_path())
 }
 
-/// `relay-service`: служба под launchd (оригинал: `main` 0x10029f468 → `relay_service` 0x100225678).
+/// `relay-service`: служба под launchd.
 pub fn service_main() -> i32 {
     let config = config::load().unwrap_or_default();
     let port = config.port();
@@ -757,7 +814,7 @@ pub fn service_main() -> i32 {
     }
 }
 
-/// `relay [порт]`: разовый релей в этом процессе, до 12 портов подряд (оригинал 0x10021f1d8).
+/// `relay [порт]`: разовый релей в этом процессе, до 12 портов подряд.
 pub fn cli_main(start: Option<u16>) -> i32 {
     let first = start.unwrap_or(CLI_PORT);
     let last = first.saturating_add(CLI_TRIES);
@@ -843,6 +900,51 @@ mod tests {
             }),
             "IPv6 в скобках с портом"
         );
+    }
+
+    #[test]
+    fn parse_target_is_total_on_arbitrary_bytes() {
+        use proptest::prelude::*;
+        proptest!(|(bytes in prop::collection::vec(any::<u8>(), 0..80))| {
+            if let Some((target, _)) = parse_target(&bytes) {
+                match target {
+                    Target::Pac => {}
+                    Target::Connect { host, .. } => prop_assert!(!host.is_empty()),
+                    Target::Plain { host, port, path, .. } => {
+                        prop_assert!(!host.is_empty());
+                        prop_assert!(port >= 1);
+                        prop_assert!(path.starts_with('/'));
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn parse_target_roundtrips_safe_requests() {
+        use proptest::prelude::*;
+        proptest!(|(
+            host in "[a-z0-9][a-z0-9.-]{0,18}[a-z0-9]",
+            port in 1u16..=65535,
+            method in prop::sample::select(vec!["GET", "POST", "PUT"]),
+            path in "/[a-zA-Z0-9._/-]{0,20}",
+        )| {
+            let connect = format!("CONNECT {host}:{port} HTTP/1.1\r\n\r\n");
+            prop_assert_eq!(
+                parse_target(connect.as_bytes()).map(|(target, _)| target),
+                Some(Target::Connect { host: host.clone(), port })
+            );
+            let plain = format!("{method} http://{host}:{port}{path} HTTP/1.1\r\n\r\n");
+            prop_assert_eq!(
+                parse_target(plain.as_bytes()).map(|(target, _)| target),
+                Some(Target::Plain {
+                    method: method.to_owned(),
+                    host,
+                    port,
+                    path,
+                })
+            );
+        });
     }
 
     #[test]
@@ -1044,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn relay_answers_like_the_original() {
+    fn relay_answers_bad_requests_and_pac() {
         let upstream = Proxy {
             host: "127.0.0.1".into(),
             port: 1,
@@ -1380,5 +1482,277 @@ mod tests {
         let answer = exchange(relay.port, b"GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
         assert!(answer.contains("Content-Length: 0\r\n"), "{answer}");
+    }
+
+    #[test]
+    fn head_reading_handles_fragments_and_enforces_the_limit() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Заголовок приходит кусками вместе с началом тела после пустой строки.
+        let mut writer = TcpStream::connect(addr).unwrap();
+        let (mut reader, _) = listener.accept().unwrap();
+        let sender = std::thread::spawn(move || {
+            writer.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            writer.write_all(b"\r\nTAIL").unwrap();
+        });
+        let (head, rest) = read_head(&mut reader, 1024).unwrap();
+        sender.join().unwrap();
+        assert_eq!(head, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(rest, b"TAIL");
+
+        // Без конца заголовка и с концом за пределом лимита чтение отклоняется.
+        for data in [vec![b'a'; 100], [vec![b'a'; 64], b"\r\n\r\n".to_vec()].concat()] {
+            let mut writer = TcpStream::connect(addr).unwrap();
+            let (mut reader, _) = listener.accept().unwrap();
+            let sender = std::thread::spawn(move || {
+                writer.write_all(&data).unwrap();
+                writer.shutdown(std::net::Shutdown::Write).unwrap();
+            });
+            let error = read_head(&mut reader, 64).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            sender.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn connection_limit_reservation_is_atomic() {
+        let active = AtomicUsize::new(0);
+        assert!(try_reserve_connection(&active, 2));
+        assert!(try_reserve_connection(&active, 2));
+        assert!(!try_reserve_connection(&active, 2));
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+        active.fetch_sub(1, Ordering::SeqCst);
+        assert!(try_reserve_connection(&active, 2));
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn dns_lookup_limit_rejects_and_releases_reservations() {
+        let active = AtomicUsize::new(0);
+        for _ in 0..MAX_DNS_LOOKUPS {
+            assert!(try_reserve_connection(&active, MAX_DNS_LOOKUPS));
+        }
+        assert!(!try_reserve_connection(&active, MAX_DNS_LOOKUPS));
+        assert_eq!(active.load(Ordering::SeqCst), MAX_DNS_LOOKUPS);
+        active.fetch_sub(1, Ordering::SeqCst);
+        assert!(try_reserve_connection(&active, MAX_DNS_LOOKUPS));
+        assert_eq!(active.load(Ordering::SeqCst), MAX_DNS_LOOKUPS);
+    }
+
+    #[test]
+    fn connect_with_timeout_resolves_both_ips_and_domains() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepts = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let _ = listener.accept();
+            }
+        });
+        assert!(connect_with_timeout("127.0.0.1", port, Duration::from_secs(2)).is_ok());
+        assert!(connect_with_timeout("localhost", port, Duration::from_secs(2)).is_ok());
+        accepts.join().unwrap();
+    }
+
+    #[test]
+    fn routing_cache_reloads_after_the_config_file_changes() {
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-routing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let cache = RwLock::new(None);
+        let config = Config {
+            proxy: Some(Proxy {
+                host: "127.0.0.1".into(),
+                port: 1,
+                ..Proxy::default()
+            }),
+            routed: vec!["codex".into()],
+            ..Config::default()
+        };
+        config::save_to(&path, &config).unwrap();
+        assert!(routing_for(&cache, &path).upstream_for("api.openai.com").is_some());
+
+        std::thread::sleep(Duration::from_millis(20));
+        let config = Config {
+            routed: Vec::new(),
+            ..config
+        };
+        config::save_to(&path, &config).unwrap();
+        assert!(routing_for(&cache, &path).upstream_for("api.openai.com").is_none());
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(routing_for(&cache, &path).upstream_for("api.openai.com").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Подставной SOCKS5-прокси для одного соединения.
+    fn socks_server_with(script: impl FnOnce(TcpStream) + Send + 'static) -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            script(stream);
+        });
+        port
+    }
+
+    #[test]
+    fn socks5_auth_success_and_ipv4_ipv6_addresses() {
+        // Логин и пароль приняты, цель — IPv4, в ответе связанный IPv6-адрес.
+        let (tx, rx) = mpsc::channel();
+        let port = socks_server_with(move |mut stream| {
+            let mut greeting = [0u8; 4];
+            stream.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [0x05, 0x02, 0x00, 0x02]);
+            stream.write_all(&[0x05, 0x02]).unwrap();
+            let mut auth = [0u8; 5];
+            stream.read_exact(&mut auth).unwrap();
+            assert_eq!(auth, [0x01, 0x01, b'u', 0x01, b'p']);
+            stream.write_all(&[0x01, 0x00]).unwrap();
+            let mut head = [0u8; 4];
+            stream.read_exact(&mut head).unwrap();
+            let mut rest = [0u8; 6];
+            stream.read_exact(&mut rest).unwrap();
+            let _ = tx.send((head, rest));
+            let mut answer = vec![0x05, 0x00, 0x00, 0x04];
+            answer.extend_from_slice(&[0u8; 16]);
+            answer.extend_from_slice(&[0u8; 2]);
+            stream.write_all(&answer).unwrap();
+        });
+        let proxy = Proxy {
+            host: "127.0.0.1".into(),
+            port,
+            user: Some("u".into()),
+            pass: Some("p".into()),
+            ..Proxy::default()
+        };
+        socks5_connect(&proxy, "127.0.0.1", 443, Duration::from_secs(5)).unwrap();
+        let (head, rest) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(head, [0x05, 0x01, 0x00, 0x01]);
+        assert_eq!(rest[..4], [127, 0, 0, 1]);
+        assert_eq!(&rest[4..], &443u16.to_be_bytes());
+
+        // Цель — IPv6-адрес без авторизации.
+        let (tx, rx) = mpsc::channel();
+        let port = socks_server_with(move |mut stream| {
+            let mut greeting = [0u8; 3];
+            stream.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [0x05, 0x01, 0x00]);
+            stream.write_all(&[0x05, 0x00]).unwrap();
+            let mut head = [0u8; 4];
+            stream.read_exact(&mut head).unwrap();
+            let mut rest = [0u8; 18];
+            stream.read_exact(&mut rest).unwrap();
+            let _ = tx.send((head, rest));
+            stream.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80]).unwrap();
+        });
+        let proxy = Proxy {
+            host: "127.0.0.1".into(),
+            port,
+            ..Proxy::default()
+        };
+        socks5_connect(&proxy, "2001:db8::1", 8443, Duration::from_secs(5)).unwrap();
+        let (head, rest) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(head, [0x05, 0x01, 0x00, 0x04]);
+        assert_eq!(&rest[..16], &"2001:db8::1".parse::<std::net::Ipv6Addr>().unwrap().octets());
+        assert_eq!(&rest[16..], &8443u16.to_be_bytes());
+    }
+
+    #[test]
+    fn socks5_errors_are_classified() {
+        struct Case {
+            first_reply: Vec<u8>,
+            after_request: Option<Vec<u8>>,
+            kind: SocksErrorKind,
+            note: &'static str,
+        }
+        let cases = [
+            Case {
+                first_reply: vec![0x05, 0xFF],
+                after_request: None,
+                kind: SocksErrorKind::Auth,
+                note: "SOCKS-прокси не принял способ авторизации",
+            },
+            Case {
+                first_reply: vec![0x05, 0x03],
+                after_request: None,
+                kind: SocksErrorKind::Unreachable,
+                note: "SOCKS-прокси выбрал непонятный способ авторизации: 3",
+            },
+            Case {
+                first_reply: vec![0x05, 0x00],
+                after_request: Some(vec![0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0]),
+                kind: SocksErrorKind::Refused,
+                note: "SOCKS-прокси отказал: хост недоступен",
+            },
+            Case {
+                first_reply: vec![0x05, 0x00],
+                after_request: Some(vec![0x05, 0x00, 0x00, 0x09]),
+                kind: SocksErrorKind::Unreachable,
+                note: "Неожиданный тип адреса в ответе SOCKS-прокси",
+            },
+        ];
+        for Case {
+            first_reply,
+            after_request,
+            kind,
+            note,
+        } in cases
+        {
+            let port = socks_server_with(move |mut stream| {
+                let mut greeting = [0u8; 3];
+                stream.read_exact(&mut greeting).unwrap();
+                stream.write_all(&first_reply).unwrap();
+                if let Some(reply) = after_request {
+                    let mut request = [0u8; 10];
+                    stream.read_exact(&mut request).unwrap();
+                    stream.write_all(&reply).unwrap();
+                }
+            });
+            let proxy = Proxy {
+                host: "127.0.0.1".into(),
+                port,
+                ..Proxy::default()
+            };
+            let error = socks5_connect(&proxy, "api.openai.com", 443, Duration::from_secs(5)).unwrap_err();
+            assert_eq!(error.kind, kind);
+            assert_eq!(error.note, note);
+        }
+    }
+
+    #[test]
+    fn relay_rejects_garbage_or_silent_upstream_reply() {
+        let (upstream_port, _seen) = echo_server("garbage\r\n\r\n");
+        let upstream = Proxy {
+            host: "127.0.0.1".into(),
+            port: upstream_port,
+            ..Proxy::default()
+        };
+        let relay = start_relay(Some(upstream), &["codex"], "");
+        let answer = exchange(relay.port, b"CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\n\r\n");
+        assert_eq!(
+            answer,
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\nX-Relay-Upstream: \r\n\r\n"
+        );
+
+        // Прокси принял соединение и молча закрыл его.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let silent_port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                drop(stream);
+            }
+        });
+        let upstream = Proxy {
+            host: "127.0.0.1".into(),
+            port: silent_port,
+            ..Proxy::default()
+        };
+        let relay = start_relay(Some(upstream), &["codex"], "");
+        let answer = exchange(relay.port, b"CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\n\r\n");
+        assert_eq!(answer, BAD_GATEWAY);
+        assert!(relay.log.lock().unwrap().iter().any(|line| line.contains("прокси не ответил")));
     }
 }

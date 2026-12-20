@@ -1,6 +1,6 @@
 [package]
 name = "ai-apps-proxy"
-version = "0.0.5"
+version = "1.0.0"
 edition = "2024"
 description = "Локальный релей: избранные программы и терминальные инструменты идут через сохранённый прокси"
 
@@ -19,6 +19,9 @@ base64 = "0.22"
 dirs = "6"
 plist = "1"
 ureq = { version = "3", default-features = false, features = ["native-tls", "socks-proxy"] }
+
+[dev-dependencies]
+proptest = "1"
 
 [profile.release]
 opt-level = 2

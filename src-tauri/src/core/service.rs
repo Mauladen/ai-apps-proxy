@@ -1,9 +1,5 @@
 //! Служба: локальный релей под launchd, PAC-файл, системная автонастройка прокси
 //! и переменные окружения launchd.
-//!
-//! Оригинал: `apply_service` 0x10015ef98, `enable_system_proxy` 0x1001612d4,
-//! `run_privileged` 0x100161d84, `sync_launchd_env` 0x100160d04,
-//! `write_pac` 0x100160400, `network_before_path` 0x10015ef48.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
@@ -22,11 +18,10 @@ pub const AGENT_LABEL: &str = "local.ai-apps-proxy.relay";
 /// Ключ режима `relay-service`.
 pub const SERVICE_ARG: &str = "relay-service";
 
-/// Программы, ради которых в launchd ставятся переменные прокси
-/// (оригинал: проверка 0x100160c60).
+/// Программы, ради которых в launchd ставятся переменные прокси.
 pub const ENV_APPS: [&str; 3] = ["codex", "antigravity", "antigravity-ide"];
 
-/// Переменные окружения прокси в том порядке, как в оригинале (таблица 0x1003982a0).
+/// Переменные окружения прокси.
 pub const PROXY_ENV: [&str; 4] = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"];
 
 /// Исключения для локальных адресов.
@@ -56,7 +51,7 @@ pub fn logs_dir() -> PathBuf {
     config::data_dir().join("logs")
 }
 
-/// Слушает ли кто-нибудь `127.0.0.1:<порт>` (оригинал: `port_open` 0x100160370).
+/// Слушает ли кто-нибудь `127.0.0.1:<порт>`.
 pub fn port_open(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     match TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
@@ -195,7 +190,7 @@ fn read_service(name: &str) -> Result<ServiceState, String> {
     })
 }
 
-/// Выполняет строки shell-скрипта с правами администратора (оригинал: `run_privileged`).
+/// Выполняет строки shell-скрипта с правами администратора.
 pub fn run_privileged(lines: &[String], prompt: &str) -> Result<(), String> {
     if lines.is_empty() {
         return Ok(());
@@ -250,7 +245,7 @@ pub struct EnablePlan {
     pub backup: String,
 }
 
-/// План включения (оригинал: `enable_system_proxy` 0x1001612d4): для новой службы
+/// План включения: для новой службы
 /// в резерв попадают её прежние адрес автонастройки и состояние (`Yes`/`No`), включая чужой PAC;
 /// если адрес уже равен нашему целевому PAC — пусто и `No`. Команда нужна только тем службам,
 /// где наш PAC ещё не стоит или выключен.
@@ -450,7 +445,7 @@ pub fn sync_launchd_env(on: bool, port: u16, previous_port: Option<u16>) {
     }
 }
 
-/// XML-текст LaunchAgent (как шаблон оригинала 0x10034cb0f).
+/// XML-текст LaunchAgent.
 pub fn agent_plist(exe: &Path, log: &Path) -> String {
     let mut dict = plist::Dictionary::new();
     dict.insert("Label".into(), plist::Value::String(AGENT_LABEL.to_owned()));
@@ -480,6 +475,24 @@ pub fn agent_plist(exe: &Path, log: &Path) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Что сделать с LaunchAgent при применении настроек.
+#[derive(Debug, PartialEq, Eq)]
+enum AgentSync {
+    Reinstall,
+    Restart { kill: bool },
+    Start,
+}
+
+fn agent_sync_action(unchanged: bool, running: bool, port_changed: bool) -> AgentSync {
+    if !unchanged {
+        AgentSync::Reinstall
+    } else if running {
+        AgentSync::Restart { kill: port_changed }
+    } else {
+        AgentSync::Start
+    }
+}
+
 /// Записывает LaunchAgent и (пере)запускает службу релея.
 pub fn install_agent(port_changed: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|err| format!("не удалось определить путь программы: {err}"))?;
@@ -490,25 +503,29 @@ pub fn install_agent(port_changed: bool) -> Result<(), String> {
     let target = agent_target();
 
     let unchanged = std::fs::read_to_string(&path).is_ok_and(|current| current == text);
-    if !unchanged {
-        syscmd::launchctl(&["bootout", &target]);
-        std::thread::sleep(Duration::from_millis(300));
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+    let running = unchanged && syscmd::launchctl_out(&["print", &target]).is_some();
+    match agent_sync_action(unchanged, running, port_changed) {
+        AgentSync::Reinstall => {
+            syscmd::launchctl(&["bootout", &target]);
+            std::thread::sleep(Duration::from_millis(300));
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            config::write_private(&path, text.as_bytes(), 0o600)?;
+            syscmd::launchctl(&["enable", &target]);
+            if !syscmd::launchctl(&["bootstrap", &format!("gui/{}", syscmd::uid()), &path.display().to_string()]) {
+                syscmd::launchctl(&["kickstart", "-k", &target]);
+            }
         }
-        config::write_private(&path, text.as_bytes(), 0o600)?;
-        syscmd::launchctl(&["enable", &target]);
-        if !syscmd::launchctl(&["bootstrap", &format!("gui/{}", syscmd::uid()), &path.display().to_string()]) {
+        AgentSync::Restart { kill: true } => {
             syscmd::launchctl(&["kickstart", "-k", &target]);
         }
-    } else if syscmd::launchctl_out(&["print", &target]).is_some() {
-        if port_changed {
-            syscmd::launchctl(&["kickstart", "-k", &target]);
-        } else {
+        AgentSync::Restart { kill: false } => {
             syscmd::launchctl(&["kickstart", &target]);
         }
-    } else {
-        syscmd::launchctl(&["bootstrap", &format!("gui/{}", syscmd::uid()), &path.display().to_string()]);
+        AgentSync::Start => {
+            syscmd::launchctl(&["bootstrap", &format!("gui/{}", syscmd::uid()), &path.display().to_string()]);
+        }
     }
     Ok(())
 }
@@ -627,13 +644,15 @@ fn parse_zone_offset(text: &str) -> Option<i64> {
     Some(sign * (hours * 3600 + minutes * 60))
 }
 
-/// Дописывает строку в журнал `<данные>/logs/<имя>.log`; после 2 МиБ журнал сменяется
-/// (оригинал: `open_log` 0x10021fab0, `relay_log` 0x100224344).
+/// Дописывает строку в журнал `<данные>/logs/<имя>.log`; после 2 МиБ журнал сменяется.
 pub fn log_to(name: &str, message: &str) {
+    log_to_in(&logs_dir(), name, message);
+}
+
+fn log_to_in(dir: &Path, name: &str, message: &str) {
     let line = format!("[{}] {message}\n", timestamp(SystemTime::now()));
     let _guard = log_guard();
-    let dir = logs_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
+    if std::fs::create_dir_all(dir).is_err() {
         return;
     }
     let path = dir.join(format!("{name}.log"));
@@ -653,8 +672,12 @@ fn log_guard() -> std::sync::MutexGuard<'static, ()> {
 
 /// Хвост журнала `<данные>/logs/<имя>.log` (последние `max_lines` строк).
 pub fn log_tail(name: &str, max_lines: usize) -> String {
+    log_tail_in(&logs_dir(), name, max_lines)
+}
+
+fn log_tail_in(dir: &Path, name: &str, max_lines: usize) -> String {
     let _guard = log_guard();
-    let path = logs_dir().join(format!("{name}.log"));
+    let path = dir.join(format!("{name}.log"));
     let Ok(text) = std::fs::read_to_string(&path) else {
         return String::new();
     };
@@ -677,22 +700,30 @@ pub fn open_logs() -> Result<(), String> {
 
 // ---------- применение ----------
 
-/// Это наш релей: отвечает на запрос PAC строкой `FindProxyForURL` и нашим именем
-/// (в оригинале проверяется только `FindProxyForURL`, 0x10015fcbc–0x10015fd58;
-/// имя добавлено, чтобы не принять за свой релей другой такой же).
+/// Это наш релей: отвечает на запрос PAC строкой `FindProxyForURL` и нашим именем,
+/// чтобы не принять за свой чужой релей с таким же PAC.
 pub fn is_our_relay(port: u16) -> bool {
-    let Ok(mut stream) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(250)) else {
+    is_our_relay_with(
+        port,
+        Duration::from_millis(250),
+        Duration::from_millis(500),
+        Duration::from_secs(1),
+    )
+}
+
+fn is_our_relay_with(port: u16, connect: Duration, io: Duration, overall: Duration) -> bool {
+    let Ok(mut stream) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), connect) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_read_timeout(Some(io));
+    let _ = stream.set_write_timeout(Some(io));
     if stream.write_all(b"GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
         return false;
     }
     let mut buf = [0u8; 4096];
     let mut text = String::new();
-    // Читаем до признака нашего PAC, но не дольше 1 с и не больше 32 КиБ.
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    // Читаем до признака нашего PAC, но не дольше overall и не больше 32 КиБ.
+    let deadline = std::time::Instant::now() + overall;
     while text.len() < 32 * 1024 && std::time::Instant::now() < deadline {
         match std::io::Read::read(&mut stream, &mut buf) {
             Ok(0) | Err(_) => break,
@@ -707,8 +738,7 @@ pub fn is_our_relay(port: u16) -> bool {
     text.contains("FindProxyForURL") && text.contains(APP_DIR_NAME)
 }
 
-/// Главный шаг после любого изменения: включить или выключить релей и системный прокси
-/// (оригинал: `apply_service` 0x10015ef98).
+/// Главный шаг после любого изменения: включить или выключить релей и системный прокси.
 pub fn apply_service() -> Result<(), String> {
     let result = apply_service_inner();
     invalidate_services_cache();
@@ -818,6 +848,117 @@ mod tests {
         std::fs::write(&path, agent_plist(Path::new("/tmp/ai-apps-proxy"), Path::new("/tmp/log"))).unwrap();
         assert_eq!(agent_executable_in(&path), Some(PathBuf::from("/tmp/ai-apps-proxy")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_sync_chooses_reinstall_restart_or_start() {
+        assert_eq!(agent_sync_action(false, false, false), AgentSync::Reinstall);
+        assert_eq!(agent_sync_action(false, true, true), AgentSync::Reinstall);
+        assert_eq!(
+            agent_sync_action(true, true, true),
+            AgentSync::Restart { kill: true }
+        );
+        assert_eq!(
+            agent_sync_action(true, true, false),
+            AgentSync::Restart { kill: false }
+        );
+        assert_eq!(agent_sync_action(true, false, false), AgentSync::Start);
+    }
+
+    #[test]
+    fn logs_append_rotate_and_return_the_tail() {
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(log_tail_in(&dir, "service", 10), "", "нет журнала");
+
+        log_to_in(&dir, "service", "first");
+        log_to_in(&dir, "service", "second");
+        let text = log_tail_in(&dir, "service", 10);
+        assert!(text.lines().count() == 2, "{text}");
+        assert!(text.lines().all(|line| line.starts_with('[')), "{text}");
+        assert!(text.ends_with("] second"), "{text}");
+        let last = text.lines().last().unwrap().to_owned();
+        assert_eq!(log_tail_in(&dir, "service", 1), last);
+        assert_eq!(log_tail_in(&dir, "service", 1).matches('\n').count(), 0);
+
+        // Файл больше 2 МиБ сменяется старым, новая строка пишется в чистый файл.
+        let path = dir.join("service.log");
+        std::fs::write(&path, vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+        log_to_in(&dir, "service", "after-rotation");
+        assert!(dir.join("service.old.log").is_file());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.ends_with("] after-rotation\n"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_our_relay_recognizes_our_pac_and_rejects_foreign_or_closed_ports() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let server_stop = std::sync::Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut head = [0u8; 512];
+                        let _ = std::io::Read::read(&mut stream, &mut head);
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nfunction FindProxyForURL() {}\n// AIAppsProxy\n");
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        // В тесте запас по времени больше, чтобы параллельные тесты не создавали ложных таймаутов.
+        let long = Duration::from_secs(5);
+        assert!(is_our_relay_with(port, long, long, long));
+        // Второе обращение тоже должно работать: is_our_relay не держит состояние.
+        assert!(is_our_relay_with(port, long, long, long));
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let foreign_port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let mut head = [0u8; 512];
+            let _ = std::io::Read::read(&mut stream, &mut head);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nfunction FindProxyForURL() {}\n// OtherApp\n");
+        });
+        assert!(!is_our_relay_with(foreign_port, long, long, long));
+        server.join().unwrap();
+
+        let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let closed_port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert!(!is_our_relay_with(closed_port, long, long, long));
+    }
+
+    #[test]
+    fn choose_port_skips_a_foreign_occupied_port() {
+        let blocker = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let blocked = blocker.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = blocker.accept() else { return };
+            let mut head = [0u8; 512];
+            let _ = std::io::Read::read(&mut stream, &mut head);
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+        });
+        let chosen = choose_port(blocked).unwrap();
+        assert_ne!(chosen, blocked);
+        assert!((blocked + 1..=blocked.saturating_add(12)).contains(&chosen));
+        server.join().unwrap();
+
+        let free = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let free_port = free.local_addr().unwrap().port();
+        drop(free);
+        assert_eq!(choose_port(free_port).unwrap(), free_port);
     }
 }
 

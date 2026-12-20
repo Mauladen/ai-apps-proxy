@@ -38,3 +38,6 @@ jscpd-report
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Coverage reports
+/coverage

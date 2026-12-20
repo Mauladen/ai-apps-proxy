@@ -5,7 +5,7 @@ description: "Precision macOS menu bar utility design system for AI app and CLI 
 
 ## Overview
 
-**AIAppsProxy** is a focused macOS menu bar utility built for developers and AI power users who route desktop AI clients (Claude Desktop, Codex, Antigravity) and terminal CLI tools (Claude Code, Codex CLI, Antigravity CLI) through dedicated proxy endpoints.
+**AIAppsProxy** is a focused macOS menu bar utility built for developers and AI power users who route desktop AI clients (Claude Desktop, Codex, Antigravity, Antigravity IDE, Dictator) and terminal CLI tools (Claude Code, Codex CLI, Antigravity CLI) through dedicated proxy endpoints.
 
 The interface follows a **Modern Technical Minimalism** direction inspired by native macOS system popovers and developer utilities. It prioritizes scannable status hierarchy, zero-truncation labels, immediate toggle control, and unambiguous semantic feedback for connection health, region mismatches, and shell environment integration.
 
@@ -224,12 +224,4 @@ motion:
 
 ## Components
 
-Component implementations live as individual HTML sticker sheet files in
-`components/`. Each file contains the canonical, styled HTML components with
-`<!-- COMPONENT: name -->` comment markers. Read each file before use.
-
-- **Badge** → `@components/badge.html` — `badge-numeric`, `badge-dot`
-- **Button** → `@components/button.html` — `button-primary`, `button-icon`, `button-with-icon`
-- **Card** → `@components/card.html` — `card-elevated`, `card-action`, `card-interactive`, `card-interactive-2`
-- **Toggle** → `@components/toggle.html` — `toggle-standard`, `toggle-label`, `toggle-description`
-- **Typography** → `@components/typography.html` — `typography-display`, `typography-body`, `typography-label`
+Reusable primitives live in `src/components/ui/` (Badge, Button, Card, Icons, Section, Switch, TextField) and use Tailwind utilities backed by the tokens in `src/styles/tokens.css`. Screen-level components live in `src/components/` and compose those primitives; check the existing files before adding a new variant.

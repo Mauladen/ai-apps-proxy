@@ -10,7 +10,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        // Команды командной строки — как у оригинала (`run` 0x10029f288).
+        // Команды командной строки.
         Some("relay-service") => return ExitCode::from(core::relay::service_main().clamp(0, 255) as u8),
         Some("cleanup") => {
             return match core::cleanup() {

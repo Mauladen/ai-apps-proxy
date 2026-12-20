@@ -1,4 +1,4 @@
-//! Команды окна (имена — как у оригинала) и запуск Tauri.
+//! Команды окна и запуск Tauri.
 //! Вся логика блокирующая (ureq, osascript, sleep), поэтому каждая команда
 //! уходит в spawn_blocking: синхронная команда Tauri выполнялась бы в главном
 //! потоке и замораживала окно.
@@ -12,7 +12,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager as _, WebviewWindow, Wry};
 
 use crate::core;
-use crate::model::{AppState, Proxy, ProxyDraft, Report};
+use crate::model::{AppState, ProxyDraft, Report};
 
 const TRAY_ID: &str = "ai-apps-proxy-tray";
 const MENU_OPEN: &str = "tray-open";
@@ -34,25 +34,10 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tauri::async_runtime::spawn_blocking(work).await.map_err(|err| err.to_string())
 }
 
-/// Пароль окну не нужен — только признак, что он сохранён.
-fn redact_password(proxy: &mut Proxy) {
-    proxy.has_password = proxy.pass.as_deref().is_some_and(|pass| !pass.is_empty());
-    proxy.pass = None;
-}
-
-fn for_window(mut state: AppState) -> AppState {
-    if let Some(proxy) = state.proxy.as_mut() {
-        redact_password(proxy);
-    }
-    for profile in state.profiles.iter_mut() {
-        redact_password(&mut profile.proxy);
-    }
-    state
-}
-
+/// Пароль окну не нужен — только признак, что он сохранён. Редакция живёт в `core::get_state`.
 #[tauri::command]
 async fn get_state(app: AppHandle) -> Result<AppState, String> {
-    let state = blocking(|| for_window(core::get_state())).await?;
+    let state = blocking(core::get_state).await?;
     refresh_tray_from_state(&app, &state);
     Ok(state)
 }

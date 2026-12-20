@@ -12,7 +12,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  check-tag:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -33,36 +36,8 @@ jobs:
             }
           '
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-          targets: aarch64-apple-darwin
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "src-tauri -> target"
-
-      - run: bun install --frozen-lockfile
-
-      - run: bun run typecheck
-
-      - run: bun run test
-
-      - run: bun run build
-
-      - run: cargo test --locked
-        working-directory: src-tauri
-
-      - run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      - run: bunx playwright install webkit
-
-      # shortcut: e2e/screens.spec.ts пропущен в CI из-за 0.02% порога (playwright.config.ts:35) и разницы рендера SF Pro (src/styles/app.css:10-15) между локальной macOS и runner; вернуть при генерации эталонов на том же runner
-      - run: bunx playwright test e2e/behavior.spec.ts e2e/csp.spec.ts
-
   build-macos:
-    needs: check
+    needs: [ci, check-tag]
     runs-on: macos-15
     permissions:
       contents: write

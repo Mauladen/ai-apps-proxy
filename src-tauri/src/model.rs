@@ -1,5 +1,5 @@
-//! Данные, которыми обмениваются логика и окно: то же самое, что оригинал
-//! отдаёт странице через команды `get_state` и `check_proxy`.
+//! Данные, которыми обмениваются логика и окно: ответы команд `get_state`
+//! и `check_proxy`.
 
 use serde::{Deserialize, Serialize};
 
@@ -75,7 +75,7 @@ pub struct AppInfo {
     pub routed: bool,
     /// Имя проверки, по которой программа получает предупреждение «Не та страна».
     pub check: String,
-    /// PNG-иконка программы 128 px как `data:image/png;base64,…` (как в оригинале).
+    /// PNG-иконка программы 128 px как `data:image/png;base64,…`.
     #[serde(default)]
     pub icon: Option<String>,
 }
@@ -110,7 +110,7 @@ pub struct ToolInfo {
 }
 
 /// Ответ `get_state`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
     pub proxy: Option<Proxy>,
@@ -134,7 +134,19 @@ pub struct AppState {
     pub active_profile_id: Option<String>,
 }
 
-/// Связь с прокси (`link` в отчёте оригинала).
+impl AppState {
+    /// Пароли не покидают ядро: окно, CLI `state` и диагностика получают только признак пароля.
+    pub fn hide_passwords(&mut self) {
+        if let Some(proxy) = self.proxy.as_mut() {
+            proxy.hide_password();
+        }
+        for profile in &mut self.profiles {
+            profile.proxy.hide_password();
+        }
+    }
+}
+
+/// Связь с прокси (`link` в отчёте проверки).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Link {
@@ -171,6 +183,16 @@ pub struct Check {
     /// Пояснение: текст «Через прокси до … не достучаться», название страны или `location`.
     #[serde(default)]
     pub note: Option<String>,
+}
+
+impl Proxy {
+    /// Убирает пароль из копии для окна, CLI и диагностики, сохраняя признак «пароль сохранён».
+    pub fn hide_password(&mut self) {
+        if self.pass.as_deref().is_some_and(|pass| !pass.is_empty()) {
+            self.has_password = true;
+        }
+        self.pass = None;
+    }
 }
 
 impl Check {
@@ -255,7 +277,7 @@ impl Report {
         }
     }
 
-    /// Сериализация в тот же JSON, что собирает оригинал (0x10021334c–0x1002134dc).
+    /// Сериализация в JSON для `check` и совместимых отчётов.
     pub fn to_json(&self) -> String {
         fn text(value: &str) -> String {
             serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
@@ -291,5 +313,70 @@ impl Report {
             one(&self.openai),
             one(&self.google)
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_passwords_keeps_login_and_password_flag_but_removes_secret() {
+        let mut state = AppState {
+            proxy: Some(Proxy {
+                host: "proxy.example".into(),
+                port: 8080,
+                user: Some("alice".into()),
+                pass: Some("secret".into()),
+                ..Proxy::default()
+            }),
+            profiles: vec![ProxyProfile {
+                id: "p1".into(),
+                proxy: Proxy {
+                    host: "second.example".into(),
+                    port: 1080,
+                    protocol: ProxyProtocol::Socks5,
+                    user: Some("bob".into()),
+                    pass: Some("top-secret".into()),
+                    ..Proxy::default()
+                },
+                country: None,
+                latency_ms: None,
+            }],
+            ..AppState::default()
+        };
+
+        state.hide_passwords();
+
+        let proxy = state.proxy.as_ref().unwrap();
+        assert_eq!(proxy.user.as_deref(), Some("alice"));
+        assert!(proxy.pass.is_none());
+        assert!(proxy.has_password);
+        let profile = &state.profiles[0].proxy;
+        assert_eq!(profile.user.as_deref(), Some("bob"));
+        assert!(profile.pass.is_none());
+        assert!(profile.has_password);
+
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("secret"), "{json}");
+        assert!(!json.contains("top-secret"), "{json}");
+        assert!(json.contains("\"has_password\":true"), "{json}");
+    }
+
+    #[test]
+    fn hide_passwords_clears_an_empty_password_without_marking_it_saved() {
+        let mut state = AppState {
+            proxy: Some(Proxy {
+                host: "proxy.example".into(),
+                port: 8080,
+                pass: Some(String::new()),
+                ..Proxy::default()
+            }),
+            ..AppState::default()
+        };
+        state.hide_passwords();
+        let proxy = state.proxy.as_ref().unwrap();
+        assert!(proxy.pass.is_none());
+        assert!(!proxy.has_password);
     }
 }

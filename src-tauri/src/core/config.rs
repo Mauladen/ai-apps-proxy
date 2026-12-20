@@ -1,10 +1,8 @@
 //! Хранилище настроек: каталог данных и `config.json`.
 //!
-//! Как у оригинала: `proxy` (объект или null), `routed` (id программ с включённым
+//! В `config.json` лежат `proxy` (объект или null), `routed` (id программ с включённым
 //! маршрутом) и `service_port` (порт локального релея или null); плюс `profiles` и
 //! `active_profile_id` (старый одиночный `proxy` переносится в профиль при чтении).
-//! Оригинал: `config_load` 0x10015807c, `config_save` 0x100158850,
-//! `data_dir` 0x1001624f8, `config_path` 0x1001637c4.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -17,7 +15,7 @@ use crate::model::{Proxy, ProxyProfile};
 /// Имя каталога приложения в «Application Support».
 pub const APP_DIR_NAME: &str = "AIAppsProxy";
 
-/// Порт релея по умолчанию (оригинал: `apply_service` 0x10015f030, `main` 0x10029f4b8).
+/// Порт релея по умолчанию.
 pub const DEFAULT_PORT: u16 = 8907;
 
 /// Настройки приложения.
@@ -103,13 +101,17 @@ pub fn pac_url(port: u16) -> String {
 
 /// Читает настройки. Нет файла — пустые настройки; битый файл — ошибка.
 pub fn load() -> Result<Config, String> {
-    let path = config_path();
-    let bytes = match std::fs::read(&path) {
+    load_from(&config_path())
+}
+
+/// Читает настройки из указанного файла. Путь передаётся явно ради тестов и переноса.
+pub fn load_from(path: &Path) -> Result<Config, String> {
+    let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
-        Err(_) => return Err(damaged(&path)),
+        Err(_) => return Err(damaged(path)),
     };
-    let mut config = serde_json::from_slice::<Config>(&bytes).map_err(|_| damaged(&path))?;
+    let mut config = serde_json::from_slice::<Config>(&bytes).map_err(|_| damaged(path))?;
     config.ensure_profiles();
     Ok(config)
 }
@@ -123,10 +125,14 @@ fn damaged(path: &Path) -> String {
 
 /// Записывает настройки «красивым» JSON с отступом в два пробела, права 0600.
 pub fn save(config: &Config) -> Result<(), String> {
-    let path = config_path();
+    save_to(&config_path(), config)
+}
+
+/// Записывает настройки в указанный файл.
+pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
     let mut text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
     text.push('\n');
-    write_private(&path, text.as_bytes(), 0o600)
+    write_private(path, text.as_bytes(), 0o600)
 }
 
 /// Атомарно записывает файл с правами `mode`. Симлинк раскрывается, чтобы
@@ -277,6 +283,36 @@ mod tests {
             assert_eq!(mode, 0o640);
         }
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "new\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_and_save_use_the_given_path_and_report_a_damaged_file() {
+        let dir = std::env::temp_dir().join(format!("ai-apps-proxy-config-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+
+        assert_eq!(load_from(&path).unwrap(), Config::default());
+        let config = Config {
+            proxy: Some(Proxy {
+                host: "example.com".into(),
+                port: 8000,
+                ..Proxy::default()
+            }),
+            routed: vec!["codex".into()],
+            ..Config::default()
+        };
+        save_to(&path, &config).unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.proxy.as_ref().unwrap().host, "example.com");
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(loaded.active_profile_id.as_deref(), Some("default"));
+
+        std::fs::write(&path, "{broken").unwrap();
+        let error = load_from(&path).unwrap_err();
+        assert!(error.contains(&path.display().to_string()), "{error}");
+        assert!(error.contains("повреждён"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

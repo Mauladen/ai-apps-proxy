@@ -13,6 +13,8 @@ export function createMock(search: string): Api {
   const fixture = FIXTURES[demo] ?? FIXTURES.ok;
   const delay = Number(params.get("delay") ?? 300);
   let state: AppState = structuredClone(fixture.state);
+  // Пароли профилей хранятся отдельно от state и наружу не отдаются.
+  const passwords = new Map<string, string>();
 
   // Ошибка команды, как в Tauri: отклонённый промис со строкой.
   const reply = <T>(work: () => T): Promise<T> =>
@@ -27,7 +29,7 @@ export function createMock(search: string): Api {
     );
 
   // shortcut: разбор упрощён до `host:port` после `@`, полные правила — в `core/proxy.rs`.
-  // Тексты ошибок — из `proxy::parse` (MECHANICS.md §3).
+  // Тексты ошибок совпадают с `proxy::parse`.
   const parseProxyString = (raw: string): Proxy => {
     const text = raw.trim();
     if (!text) throw "пустая строка";
@@ -67,23 +69,24 @@ export function createMock(search: string): Api {
 
   const existingPass = (draft: ProxyDraft): string | null => {
     if (!draft.id) return null;
-    return (
-      state.profiles.find((profile) => profile.id === draft.id)?.proxy.pass ??
-      null
-    );
+    return passwords.get(draft.id) ?? null;
   };
 
-  const draftProxy = (draft: ProxyDraft): Proxy => {
+  const draftProxy = (
+    draft: ProxyDraft,
+  ): { proxy: Proxy; pass: string | null } => {
     const host = validateDraft(draft);
     const pass = draft.keep_password ? (draft.pass ?? existingPass(draft)) : draft.pass;
     const user = draft.user || undefined;
     return {
-      host,
-      port: draft.port,
-      protocol: draft.protocol,
-      has_password: Boolean(pass),
-      ...(user ? { user } : {}),
-      ...(pass ? { pass } : {}),
+      proxy: {
+        host,
+        port: draft.port,
+        protocol: draft.protocol,
+        has_password: Boolean(pass),
+        ...(user ? { user } : {}),
+      },
+      pass: pass || null,
     };
   };
 
@@ -102,6 +105,7 @@ export function createMock(search: string): Api {
         active.latency_ms = null;
       }
       active.proxy = { ...proxy };
+      passwords.delete(active.id);
     } else {
       const id = state.profiles.some((profile) => profile.id === "default")
         ? `p-${state.profiles.length + 1}`
@@ -113,6 +117,7 @@ export function createMock(search: string): Api {
         latency_ms: null,
       });
       state.active_profile_id = id;
+      passwords.delete(id);
     }
     state.proxy = { ...proxy };
   };
@@ -152,7 +157,16 @@ export function createMock(search: string): Api {
         state.service.agent_stale = false;
       }),
     diagnostics: (report) =>
-      reply(() => JSON.stringify({ state, report }, null, 2)),
+      reply(() => {
+        const copy = structuredClone(state);
+        const scrub = (proxy: Proxy) => {
+          delete proxy.user;
+          delete proxy.pass;
+        };
+        if (copy.proxy) scrub(copy.proxy);
+        for (const profile of copy.profiles) scrub(profile.proxy);
+        return JSON.stringify({ state: copy, report }, null, 2);
+      }),
     saveProxy: (raw) =>
       reply(() => {
         applyProxy(parseProxyString(raw));
@@ -170,7 +184,7 @@ export function createMock(search: string): Api {
       }),
     saveProfile: (draft) =>
       reply(() => {
-        const proxy = draftProxy(draft);
+        const { proxy, pass } = draftProxy(draft);
         state.legacy = null;
         const existingId =
           draft.id && state.profiles.some((profile) => profile.id === draft.id)
@@ -200,6 +214,8 @@ export function createMock(search: string): Api {
             latency_ms: null,
           });
         }
+        if (pass) passwords.set(id, pass);
+        else passwords.delete(id);
         state.active_profile_id = id;
         state.proxy = { ...proxy };
         return id;
@@ -216,6 +232,7 @@ export function createMock(search: string): Api {
         const before = state.profiles.length;
         state.profiles = state.profiles.filter((profile) => profile.id !== id);
         if (state.profiles.length === before) throw "Профиль не найден";
+        passwords.delete(id);
         if (state.active_profile_id === id) {
           state.active_profile_id = state.profiles[0]?.id ?? null;
         }

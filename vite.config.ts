@@ -17,5 +17,30 @@ export default defineConfig({
     // CSP окна разрешает шрифты только с 'self': не инлайнить их в CSS как data:.
     assetsInlineLimit: 0,
   },
-  test: { include: ["src/**/*.test.ts"], environment: "node" },
+  test: {
+    include: ["src/**/*.test.ts"],
+    environment: "node",
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov"],
+      thresholds: {
+        statements: 88,
+        branches: 80,
+        functions: 88,
+        lines: 90,
+        "src/state/**": {
+          statements: 90,
+          branches: 88,
+          functions: 92,
+          lines: 94,
+        },
+        "src/ipc/**": {
+          statements: 85,
+          branches: 65,
+          functions: 90,
+          lines: 88,
+        },
+      },
+    },
+  },
 });

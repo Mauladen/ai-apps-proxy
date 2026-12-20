@@ -67,7 +67,7 @@ it("возвращает диагностику и обновляет служб
   await api.refreshService();
 });
 
-it("сохраняет прокси и повторяет ошибки разбора оригинала", async () => {
+it("сохраняет прокси и повторяет ошибки разбора Rust-ядра", async () => {
   const api = mock("?demo=legacy&delay=0");
   await expect(api.saveProxy("  ")).rejects.toBe("пустая строка");
   await expect(api.saveProxy("abc")).rejects.toBe(
@@ -86,7 +86,7 @@ it("сохраняет прокси и повторяет ошибки разб�
   });
 });
 
-it("переносит прежние настройки, а без них отказывает текстом оригинала", async () => {
+it("переносит прежние настройки, а без них отказывает текстом Rust-ядра", async () => {
   const api = mock("?demo=legacy&delay=0");
   await api.adoptLegacy();
   expect(await api.getState()).toMatchObject({
@@ -141,4 +141,96 @@ it("профили: сохраняет, выбирает, удаляет и пр
   await expect(
     api.saveProfile({ ...draft, port: 0 }),
   ).rejects.toBe("«0» не похоже на порт (нужно число 1–65535)");
+});
+
+it("не отдаёт пароли в состоянии и убирает логин с паролем из диагностики", async () => {
+  const api = mock("?demo=settings&delay=0");
+  await api.saveProfile({
+    id: null,
+    protocol: "http",
+    host: "h.example",
+    port: 8080,
+    user: "alice",
+    pass: "secret",
+    keep_password: false,
+  });
+  const state = await api.getState();
+  expect(state.proxy).toMatchObject({ has_password: true });
+  expect(state.proxy?.pass).toBeUndefined();
+  expect(state.profiles.every((profile) => profile.proxy.pass === undefined)).toBe(
+    true,
+  );
+  const diagnostics = await api.diagnostics(FIXTURES.ok.report);
+  expect(diagnostics).not.toContain("alice");
+  expect(diagnostics).not.toContain("secret");
+  expect(diagnostics).toContain('"has_password": true');
+});
+
+it("профили: обновляет существующий, сохраняет пароль и удаляет активный", async () => {
+  const api = mock("?demo=settings&delay=0");
+  const draft = {
+    id: "us-west",
+    protocol: "http" as const,
+    host: "changed.example",
+    port: 8080,
+    user: "u",
+    pass: "secret",
+    keep_password: false,
+  };
+  expect(await api.saveProfile(draft)).toBe("us-west");
+  const savedState = await api.getState();
+  expect(savedState).toMatchObject({
+    active_profile_id: "us-west",
+    proxy: { host: "changed.example", port: 8080, has_password: true },
+    profiles: expect.arrayContaining([
+      expect.objectContaining({
+        id: "us-west",
+        country: null,
+        latency_ms: null,
+      }),
+    ]),
+  });
+  expect(savedState.proxy?.pass).toBeUndefined();
+  expect(
+    savedState.profiles.find((profile) => profile.id === "us-west")?.proxy.pass,
+  ).toBeUndefined();
+
+  // keep_password сохраняет прежний пароль, если новый не введён.
+  await api.saveProfile({
+    ...draft,
+    host: "moved.example",
+    pass: null,
+    keep_password: true,
+  });
+  const kept = await api.getState();
+  expect(kept.proxy).toMatchObject({
+    host: "moved.example",
+    has_password: true,
+  });
+  expect(kept.proxy?.pass).toBeUndefined();
+
+  await api.selectProfile("eu-central");
+  await api.deleteProfile("eu-central");
+  expect((await api.getState()).active_profile_id).toBe("us-west");
+  await api.deleteProfile("us-west");
+  const third = await api.saveProfile({
+    ...draft,
+    id: null,
+    keep_password: false,
+  });
+  expect((await api.getState()).active_profile_id).toBe(third);
+  await api.deleteProfile(third);
+  // Удаление последнего профиля на новой сессии оставляет пустое состояние.
+  const fresh = mock("?demo=form&delay=0");
+  const only = await fresh.saveProfile({ ...draft, id: null });
+  await fresh.deleteProfile(only);
+  expect((await fresh.getState()).proxy).toBeNull();
+  await expect(api.selectProfile("missing")).rejects.toBe("Профиль не найден");
+  await expect(api.deleteProfile("missing")).rejects.toBe("Профиль не найден");
+  await expect(api.testProxy({ ...draft, host: "" })).rejects.toBe(
+    "Укажите хост",
+  );
+  await expect(api.testProxy({ ...draft, pass: "p", user: null })).rejects.toBe(
+    "есть пароль, но нет логина",
+  );
 });

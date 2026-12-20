@@ -1,8 +1,5 @@
 //! Каталог программ: кто они, где их искать, как открыть, перезапустить и
 //! вытащить иконку.
-//!
-//! Оригинал (src/lib.rs): таблица программ 0x100396f88, домены 0x1001633f4,
-//! поиск 0x10015562c, процессы 0x1001561a0, действия 0x100154bf4.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -42,7 +39,7 @@ const GOOGLE: [&str; 8] = [
     "cloudcode-pa.googleapis.com",
 ];
 
-/// Все программы по порядку, как в таблице оригинала.
+/// Все программы по порядку.
 pub const APPS: [App; 5] = [
     App {
         id: "claude-desktop",
@@ -238,12 +235,8 @@ pub fn find(app: &App) -> Option<Found> {
     fresh
 }
 
-fn process_list() -> Vec<(u32, String)> {
-    let Ok(run) = syscmd::run("/bin/ps", &["-axo", "pid=,comm="]) else {
-        return Vec::new();
-    };
-    run.stdout
-        .lines()
+fn parse_process_list(text: &str) -> Vec<(u32, String)> {
+    text.lines()
         .filter_map(|line| {
             let line = line.trim();
             let mut parts = line.splitn(2, char::is_whitespace);
@@ -252,6 +245,13 @@ fn process_list() -> Vec<(u32, String)> {
             Some((pid, command))
         })
         .collect()
+}
+
+fn process_list() -> Vec<(u32, String)> {
+    let Ok(run) = syscmd::run("/bin/ps", &["-axo", "pid=,comm="]) else {
+        return Vec::new();
+    };
+    parse_process_list(&run.stdout)
 }
 
 /// PID процессов с таким исполняемым файлом (путь сравнивается без учёта регистра).
@@ -279,8 +279,7 @@ pub fn open(app: &Path) -> Result<(), String> {
     }
 }
 
-/// Действие из окна: открыть программу или перезапустить её
-/// (оригинал: `app_action` 0x100154bf4).
+/// Действие из окна: открыть программу или перезапустить её.
 pub fn action(id: &str, restart: bool) -> Result<(), String> {
     let Some(app) = app(id) else {
         return Err("Неизвестная программа".into());
@@ -346,7 +345,7 @@ pub fn icon_png(id: &str, found: &Found) -> Option<PathBuf> {
     Some(cached)
 }
 
-/// Иконка как `data:image/png;base64,…` — в таком виде её получает страница оригинала.
+/// Иконка как `data:image/png;base64,…` для окна.
 fn icon_data_url(path: &Path) -> Option<String> {
     let metadata = std::fs::metadata(path).ok()?;
     let modified = metadata.modified().ok()?;
@@ -400,7 +399,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalogue_matches_the_original() {
+    fn catalogue_matches_the_apps_and_domains() {
         assert_eq!(APPS.len(), 5);
         let mut all = all_domains();
         all.sort();
@@ -414,20 +413,74 @@ mod tests {
     }
 
     #[test]
-    fn reads_its_own_bundle_metadata_when_present() {
-        //Сам себя программой никто не называет; проверяем разбор настоящего пакета, если он есть.
-        let claude = Path::new("/Applications/Claude.app");
-        if let Some(found) = read_bundle(claude) {
-            assert!(!found.bundle_id.is_empty());
-            assert!(found.executable_path().starts_with(claude));
-        }
+    fn reads_a_bundle_metadata_and_icon_source() {
+        let root = std::env::temp_dir().join(format!("ai-apps-proxy-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app_path = root.join("Demo.app");
+        let contents = app_path.join("Contents");
+        std::fs::create_dir_all(contents.join("Resources")).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.example.demo</string>
+  <key>CFBundleExecutable</key><string>Demo</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        std::fs::write(contents.join("Resources/icon.icns"), b"icns").unwrap();
+
+        let found = read_bundle(&app_path).unwrap();
+        assert_eq!(found.bundle_id, "com.example.demo");
+        assert_eq!(found.executable, "Demo");
+        assert_eq!(found.executable_path(), contents.join("MacOS/Demo"));
+        assert_eq!(found.icon_source(), Some(contents.join("Resources/icon.icns")));
+        let demo = App {
+            id: "demo",
+            name: "Demo",
+            bundles: &["com.example.demo"],
+            app_names: &[],
+            check: "",
+            domains: &[],
+        };
+        assert!(matches(&demo, &found), "пакет из таблицы узнаётся");
+        assert!(!matches(app("codex").unwrap(), &found), "чужой пакет не узнаётся");
+
+        // Без CFBundleExecutable имя берётся из имени пакета.
+        let fallback = root.join("Fallback.app/Contents");
+        std::fs::create_dir_all(&fallback).unwrap();
+        std::fs::write(
+            fallback.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.fallback</string></dict></plist>"#,
+        )
+        .unwrap();
+        let found = read_bundle(&root.join("Fallback.app")).unwrap();
+        assert_eq!(found.executable, "Fallback");
+        assert_eq!(found.icon_source(), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn parses_process_list() {
+    fn parses_process_list_lines() {
+        let processes = parse_process_list("  123 /Applications/Claude.app/Contents/MacOS/Claude\nbad line\n  456   /usr/bin/Codex\n\n");
+        assert_eq!(
+            processes,
+            vec![
+                (123, "/applications/claude.app/contents/macos/claude".to_owned()),
+                (456, "/usr/bin/codex".to_owned()),
+            ]
+        );
+        assert!(parse_process_list("").is_empty());
+    }
+
+    #[test]
+    fn pids_of_current_process_is_readable() {
         let exe = std::env::current_exe().unwrap();
-        // Имя процесса в списке равно пути исполняемого файла текущего процесса тестов не всегда;
-        // поэтому проверяем только то, что список читается и не паникует.
+        // Имя процесса в списке тестов зависит от платформы; проверяем, что вызов читает список.
         let _ = pids_of(&exe);
     }
 

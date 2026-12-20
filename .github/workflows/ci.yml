@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run typecheck
+
+      - run: bun run test:coverage
+
+      - run: bun run build
+
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Покрытие Rust
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov --locked --manifest-path src-tauri/Cargo.toml --lcov --output-path coverage/rust-lcov.info
+          cargo llvm-cov report --manifest-path src-tauri/Cargo.toml --json --summary-only --output-path coverage/rust-summary.json
+          bun scripts/check-rust-coverage.mjs coverage/rust-summary.json
+
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: src-tauri
+
+      - run: bunx playwright install webkit
+
+      # Снимки e2e/screens.spec.ts остаются локальными: эталоны сняты в WebKit локальной macOS,
+      # а рендер шрифтов на runner macOS отличается. Поведение и CSP проверяются здесь.
+      - run: bunx playwright test e2e/behavior.spec.ts e2e/csp.spec.ts
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
