@@ -154,15 +154,23 @@ struct LastTrayRect(Mutex<Option<tauri::Rect>>);
 #[derive(Default)]
 struct LastBlurHide(Mutex<Option<Instant>>);
 
+/// Положение поповера и якорь стрелки под иконкой трея.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PopoverPlacement {
+    position: tauri::PhysicalPosition<i32>,
+    /// Центр иконки трея относительно левого края окна, в CSS-пикселях.
+    arrow_x: f64,
+}
+
 /// Чистый расчёт позиции поповера под иконкой трея в физических пикселях.
-fn popover_position(
+fn popover_placement(
     tray_pos: (f64, f64),
     tray_size: (f64, f64),
     win_size: (f64, f64),
     monitor_pos: (f64, f64),
     monitor_size: (f64, f64),
     scale: f64,
-) -> tauri::PhysicalPosition<i32> {
+) -> PopoverPlacement {
     let margin = 8.0 * scale;
     let gap = 6.0 * scale;
     let (tray_x, tray_y) = tray_pos;
@@ -180,7 +188,9 @@ fn popover_position(
     let max_y = monitor_y + monitor_h - win_h - margin;
     let y = below.min(max_y);
 
-    tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32)
+    let position = tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32);
+    let arrow_x = (tray_x + tray_w / 2.0 - f64::from(position.x)) / scale;
+    PopoverPlacement { position, arrow_x }
 }
 
 fn should_suppress_reopen(last_blur: Option<Instant>, now: Instant) -> bool {
@@ -256,11 +266,11 @@ fn place_popover(app: &AppHandle, window: &WebviewWindow, rect: Option<tauri::Re
     let scale = monitor.scale_factor();
     let (tray_pos, tray_size) = tray_rect_physical(rect, scale);
     let win = window.outer_size().unwrap_or_else(|_| {
-        tauri::PhysicalSize::new((390.0 * scale).round() as u32, (720.0 * scale).round() as u32)
+        tauri::PhysicalSize::new((390.0 * scale).round() as u32, (730.0 * scale).round() as u32)
     });
     let monitor_pos = monitor.position();
     let monitor_size = monitor.size();
-    let position = popover_position(
+    let placement = popover_placement(
         tray_pos,
         tray_size,
         (f64::from(win.width), f64::from(win.height)),
@@ -268,7 +278,11 @@ fn place_popover(app: &AppHandle, window: &WebviewWindow, rect: Option<tauri::Re
         (f64::from(monitor_size.width), f64::from(monitor_size.height)),
         scale,
     );
-    let _ = window.set_position(position);
+    let _ = window.set_position(placement.position);
+    let _ = window.eval(format!(
+        "document.documentElement.style.setProperty('--popover-arrow-x', '{:.1}px')",
+        placement.arrow_x
+    ));
 }
 
 /// Показ окна без позиционирования — только для демо-режима при старте.
@@ -602,61 +616,65 @@ mod tests {
     ];
 
     #[test]
-    fn popover_position_centers_under_tray_icon() {
-        let pos = popover_position(
+    fn popover_placement_centers_under_tray_icon() {
+        let placement = popover_placement(
             (700.0, 0.0),
             (24.0, 24.0),
-            (390.0, 720.0),
+            (390.0, 730.0),
             (0.0, 0.0),
             (1440.0, 900.0),
             1.0,
         );
-        assert_eq!(pos, tauri::PhysicalPosition::new(517, 30));
+        assert_eq!(placement.position, tauri::PhysicalPosition::new(517, 30));
+        assert_eq!(placement.arrow_x, 195.0);
     }
 
     #[test]
-    fn popover_position_clamps_at_right_edge() {
+    fn popover_placement_clamps_at_right_edge() {
         // Иконка рядом с часами macOS.
-        let pos = popover_position(
+        let placement = popover_placement(
             (1400.0, 0.0),
             (24.0, 24.0),
-            (390.0, 720.0),
+            (390.0, 730.0),
             (0.0, 0.0),
             (1440.0, 900.0),
             1.0,
         );
-        assert_eq!(pos.x, 1440 - 390 - 8);
-        assert_eq!(pos.y, 30);
+        assert_eq!(placement.position.x, 1440 - 390 - 8);
+        assert_eq!(placement.position.y, 30);
+        assert_eq!(placement.arrow_x, 370.0);
     }
 
     #[test]
-    fn popover_position_clamps_at_left_and_bottom_edges() {
-        let pos = popover_position(
+    fn popover_placement_clamps_at_left_and_bottom_edges() {
+        let placement = popover_placement(
             (0.0, 850.0),
             (24.0, 24.0),
-            (390.0, 720.0),
+            (390.0, 730.0),
             (0.0, 0.0),
             (1440.0, 900.0),
             1.0,
         );
-        assert_eq!(pos.x, 8);
-        assert_eq!(pos.y, 900 - 720 - 8);
+        assert_eq!(placement.position.x, 8);
+        assert_eq!(placement.position.y, 900 - 730 - 8);
+        assert_eq!(placement.arrow_x, 4.0);
     }
 
     #[test]
-    fn popover_position_on_secondary_monitor_with_retina_scale() {
-        let pos = popover_position(
+    fn popover_placement_on_secondary_monitor_with_retina_scale() {
+        let placement = popover_placement(
             (4000.0, 40.0),
             (48.0, 48.1),
-            (780.0, 1440.0),
+            (780.0, 1460.0),
             (2880.0, 0.0),
             (3840.0, 2160.0),
             2.0,
         );
         // Центр: 4000 + (48 - 780) / 2 = 3634 (в пределах второго монитора).
-        assert_eq!(pos.x, 3634);
+        assert_eq!(placement.position.x, 3634);
         // Низ иконки: 40 + 48 + 12 = 100.
-        assert_eq!(pos.y, 100);
+        assert_eq!(placement.position.y, 100);
+        assert_eq!(placement.arrow_x, 195.0);
     }
 
     #[test]

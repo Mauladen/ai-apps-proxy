@@ -15,11 +15,12 @@
         "label": "main",
         "title": "AIAppsProxy — Claude, Codex, Antigravity и Dictator через прокси",
         "width": 390,
-        "height": 720,
+        "height": 730,
         "resizable": false,
         "decorations": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "transparent": true,
         "shadow": true,
         "visible": false
       }

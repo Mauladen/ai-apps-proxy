@@ -26,7 +26,7 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-20 bg-scrim-overlay flex items-center justify-center p-gutter-lg"
+      className="absolute inset-0 z-20 bg-scrim-overlay flex items-center justify-center p-gutter-lg"
       role="dialog"
       aria-modal="true"
     >

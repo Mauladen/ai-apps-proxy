@@ -19,47 +19,50 @@ export default function App() {
     : 0;
 
   return (
-    <>
-      {/* data-ready — сигнал для снимков: первое состояние получено и первая проверка прокси закончилась. */}
-      <main
-        className="min-h-screen w-full max-w-[390px] mx-auto bg-background p-page-margin flex flex-col gap-gutter-lg"
-        data-ready={state !== null && !model.checking ? "true" : undefined}
-      >
-        {model.view === "settings" ? (
-          <ProxySettingsView model={model} dispatch={dispatch} />
-        ) : (
-          <>
-            <Header
-              activeCount={activeCount}
-              onOpenSettings={() => dispatch({ kind: "openSettings" })}
-            />
-            <ProxyCard model={model} dispatch={dispatch} />
-            {state && (
-              <AppsGroup
-                state={state}
-                report={report}
-                busy={busy}
-                dispatch={dispatch}
+    <div className="relative h-screen w-full">
+      <div aria-hidden="true" className="popover-arrow" />
+      <div className="absolute inset-x-0 top-2.5 bottom-0 overflow-hidden rounded-lg bg-background">
+        {/* data-ready — сигнал для снимков: первое состояние получено и первая проверка прокси закончилась. */}
+        <main
+          className="h-full w-full max-w-[390px] mx-auto p-page-margin flex flex-col gap-gutter-lg overflow-y-auto"
+          data-ready={state !== null && !model.checking ? "true" : undefined}
+        >
+          {model.view === "settings" ? (
+            <ProxySettingsView model={model} dispatch={dispatch} />
+          ) : (
+            <>
+              <Header
+                activeCount={activeCount}
+                onOpenSettings={() => dispatch({ kind: "openSettings" })}
               />
-            )}
-            {state && (
-              <ToolsGroup
-                state={state}
-                report={report}
-                busy={busy}
-                dispatch={dispatch}
-              />
-            )}
-            {state && (
-              <SettingsGroup state={state} busy={busy} dispatch={dispatch} />
-            )}
-          </>
+              <ProxyCard model={model} dispatch={dispatch} />
+              {state && (
+                <AppsGroup
+                  state={state}
+                  report={report}
+                  busy={busy}
+                  dispatch={dispatch}
+                />
+              )}
+              {state && (
+                <ToolsGroup
+                  state={state}
+                  report={report}
+                  busy={busy}
+                  dispatch={dispatch}
+                />
+              )}
+              {state && (
+                <SettingsGroup state={state} busy={busy} dispatch={dispatch} />
+              )}
+            </>
+          )}
+        </main>
+        {model.toast && <Toast text={model.toast.text} />}
+        {model.confirm && (
+          <ConfirmDialog confirm={model.confirm} dispatch={dispatch} />
         )}
-      </main>
-      {model.toast && <Toast text={model.toast.text} />}
-      {model.confirm && (
-        <ConfirmDialog confirm={model.confirm} dispatch={dispatch} />
-      )}
-    </>
+      </div>
+    </div>
   );
 }
