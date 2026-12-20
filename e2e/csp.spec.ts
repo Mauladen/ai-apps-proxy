@@ -5,7 +5,10 @@ import config from "../src-tauri/tauri.conf.json" with { type: "json" };
 // Окно Tauri загружает не dev-сервер, а собранный `dist/` под CSP из tauri.conf.json.
 // Нарушение CSP даёт белое окно, поэтому проверяем собранный бандл под той же политикой.
 test("собранный фронтенд стартует под CSP окна", async ({ page }) => {
-  await page.route("http://localhost:4173/**", async (route) => {
+  const url = "http://localhost:4173/?demo=form&delay=0";
+  // CSP действует на документ, поэтому заголовок нужен только его ответу.
+  // Перехват шрифтов падает при закрытии страницы: WebKit ещё качает их после проверок.
+  await page.route(url, async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -22,7 +25,7 @@ test("собранный фронтенд стартует под CSP окна",
   });
   page.on("pageerror", (error) => problems.push(String(error)));
 
-  await page.goto("http://localhost:4173/?demo=form&delay=0");
+  await page.goto(url);
   await page.locator('[data-ready="true"]').waitFor();
   await expect(page.getByPlaceholder("Вставьте прокси")).toBeVisible();
 
